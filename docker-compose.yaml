@@ -2,7 +2,7 @@ version: '3.7'
 
 services:
   kicktipp-bot:
-    image: niklasbraune/kicktipp-bot:latest
+    image: ghcr.io/niklasbraune/kicktipp-bot:latest
     container_name: kicktipp-bot
     command: ["python", "run.py", "--headless", "--config-ui"]
     restart: unless-stopped

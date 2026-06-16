@@ -10,7 +10,7 @@ Install Docker and run the following commands.
 
 ```bash
 # Get Image
-docker pull niklasbraune/kicktipp-bot:latest
+docker pull ghcr.io/niklasbraune/kicktipp-bot:latest
 
 # Run Container and mount your config.json
 docker run \
@@ -18,7 +18,7 @@ docker run \
 --name kicktipp-bot \
 --platform linux/amd64 \
  -v "$(pwd)/config.json:/app/config.json" \
-niklasbraune/kicktipp-bot:latest
+ghcr.io/niklasbraune/kicktipp-bot:latest
 ```
 
 Config UI (Web) im Container starten:
@@ -30,8 +30,10 @@ docker run \
 --platform linux/amd64 \
 -p 8000:8000 \
  -v "$(pwd)/config.json:/app/config.json" \
-niklasbraune/kicktipp-bot:latest --config-ui
+ghcr.io/niklasbraune/kicktipp-bot:latest --config-ui
 ```
+
+Das Image wird automatisch von GitHub Actions gebaut und bei jedem Push auf `main` nach [GitHub Container Registry](https://ghcr.io) gepusht (siehe `.github/workflows/docker-build.yml`).
 
 or deploy with Kubernetes.
 
