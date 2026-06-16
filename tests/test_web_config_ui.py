@@ -1,0 +1,110 @@
+import json
+
+import requests
+
+from kicktipp_bot import web_config_ui
+from kicktipp_bot.core.authentication import AuthenticationError
+
+
+def test_save_updates_config(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    config_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(web_config_ui, "CONFIG_FILE_PATH", str(config_path))
+
+    client = web_config_ui.app.test_client()
+    response = client.post(
+        "/save",
+        data={
+            "KICKTIPP_EMAIL": "user@example.com",
+            "KICKTIPP_PASSWORD": "secret",
+            "KICKTIPP_NAME_OF_COMPETITION": "league",
+            "TIP_SCHEMA": "balanced",
+        },
+    )
+
+    assert response.status_code == 302
+    payload = json.loads(config_path.read_text(encoding="utf-8"))
+    assert payload["KICKTIPP_EMAIL"] == "user@example.com"
+
+
+def test_export_env_writes_env_file(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    config_path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(web_config_ui, "CONFIG_FILE_PATH", str(config_path))
+    monkeypatch.chdir(tmp_path)
+
+    client = web_config_ui.app.test_client()
+    response = client.post(
+        "/export-env",
+        data={
+            "KICKTIPP_EMAIL": "user@example.com",
+            "KICKTIPP_PASSWORD": "secret",
+            "KICKTIPP_NAME_OF_COMPETITION": "league",
+            "TIP_SCHEMA": "balanced",
+        },
+    )
+
+    assert response.status_code == 302
+    env_path = tmp_path / ".env"
+    assert env_path.exists()
+    env_text = env_path.read_text(encoding="utf-8")
+    assert "KICKTIPP_EMAIL=user@example.com" in env_text
+
+
+def test_test_endpoint_rejects_invalid_quotes():
+    client = web_config_ui.app.test_client()
+    response = client.post(
+        "/test",
+        data={
+            "home_team": "A",
+            "away_team": "B",
+            "quotes": "1.0,2.0",
+        },
+    )
+
+    assert response.status_code == 400
+
+
+def test_test_login_missing_config(monkeypatch):
+    monkeypatch.setattr(web_config_ui.Config, "validate_required_config", lambda: False)
+    client = web_config_ui.app.test_client()
+    response = client.post("/test-login")
+
+    assert response.status_code == 400
+
+
+def test_test_login_auth_failure(monkeypatch):
+    monkeypatch.setattr(web_config_ui.Config, "validate_required_config", lambda: True)
+
+    class DummyDriver:
+        def quit(self):
+            return None
+
+    monkeypatch.setattr(web_config_ui.WebDriverManager, "create_driver", lambda headless_override=True: DummyDriver())
+
+    def fake_login(_self):
+        raise AuthenticationError("bad creds")
+
+    monkeypatch.setattr(web_config_ui.Authenticator, "login", fake_login)
+
+    client = web_config_ui.app.test_client()
+    response = client.post("/test-login")
+
+    assert response.status_code == 401
+
+
+def test_test_pushover_handles_request_error(monkeypatch):
+    monkeypatch.setattr(web_config_ui.Config, "PUSHOVER_USER_KEY", "user")
+    monkeypatch.setattr(web_config_ui.Config, "PUSHOVER_API_TOKEN", "token")
+
+    def fake_post(*_args, **_kwargs):
+        raise requests.RequestException("fail")
+
+    monkeypatch.setattr(web_config_ui.requests, "post", fake_post)
+
+    client = web_config_ui.app.test_client()
+    response = client.post("/test-pushover", json={"message": "hello"})
+
+    assert response.status_code == 502

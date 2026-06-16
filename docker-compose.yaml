@@ -1,0 +1,14 @@
+version: '3.7'
+
+services:
+  kicktipp-bot:
+    image: niklasbraune/kicktipp-bot:latest
+    container_name: kicktipp-bot
+    command: ["python", "run.py", "--headless", "--config-ui"]
+    restart: unless-stopped
+    shm_size: "2gb"
+    ports:
+      - "8080:8080"
+      - "8000:8000"
+    volumes:
+      - ./config.json:/app/config.json
