@@ -8,3 +8,6 @@
 
 # Ignore Kubernetes secrets
 my-secrets.yaml
+
+# Ignore local config (runtime secret, never baked into image)
+config.json

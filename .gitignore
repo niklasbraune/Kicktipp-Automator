@@ -21,3 +21,6 @@ __pycache__/
 
 # VS Code
 /.vscode/
+
+# Cached API data (build artifacts, not source)
+.cache/

@@ -30,7 +30,7 @@ spec:
 
       containers:
         - name: kicktipp-bot
-          image: ghcr.io/antonengelhardt/kicktipp-bot:amd64
+          image: ghcr.io/niklasbraune/kicktipp-bot:latest
           imagePullPolicy: Always
 
           command: ["python3", "run.py", "--headless"]
