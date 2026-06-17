@@ -29,7 +29,7 @@ class Config:
 
     # Tip calculation schema
     TIP_SCHEMA: Optional[str] = os.getenv("TIP_SCHEMA", "balanced").lower()
-    VALID_TIP_SCHEMAS = {"balanced", "conservative", "drawish", "aggressive", "optimized"}
+    VALID_TIP_SCHEMAS = {"balanced", "conservative", "drawish", "aggressive", "optimized", "worldcup2026"}
 
 
     # Time configuration

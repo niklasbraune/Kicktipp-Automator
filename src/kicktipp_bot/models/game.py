@@ -78,6 +78,13 @@ class Game:
             except Exception:
                 schema = "balanced"
 
+        if schema == "worldcup2026":
+            try:
+                from ..analytics.worldcup2026_model import WorldCup2026Model
+                return WorldCup2026Model.calculate_tip(self.quotes)
+            except Exception:
+                schema = "balanced"
+
         # Base randomness
         random_goal = random.randint(0, 1)
 

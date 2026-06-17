@@ -41,13 +41,14 @@ DEFAULT_ENV_KEYS: List[str] = [
 
 REQUIRED_KEYS = {"KICKTIPP_EMAIL", "KICKTIPP_PASSWORD", "KICKTIPP_NAME_OF_COMPETITION"}
 
-TIP_SCHEMA_OPTIONS = ["balanced", "conservative", "drawish", "aggressive", "optimized"]
+TIP_SCHEMA_OPTIONS = ["balanced", "conservative", "drawish", "aggressive", "optimized", "worldcup2026"]
 TIP_SCHEMA_LABELS = {
     "balanced": "Balanced – ausgewogen",
     "conservative": "Conservative – defensiv",
     "drawish": "Drawish – unentschieden-lastig",
     "aggressive": "Aggressive – torreich",
     "optimized": "Optimized – datenbasiert (2. Liga)",
+    "worldcup2026": "WM 2026 – Poisson-optimiert",
 }
 BOOL_FIELDS = {"OVERWRITE_TIPS", "DRY_RUN", "SUBMIT_BLOCKER"}
 TZ_OPTIONS = [
