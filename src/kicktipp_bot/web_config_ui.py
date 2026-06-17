@@ -930,6 +930,7 @@ def index():
             <meta charset="utf-8"/>
             <meta name="viewport" content="width=device-width, initial-scale=1" />
             <title>Kicktipp Bot</title>
+            <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23c0392b'/><text x='16' y='23' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='800' font-size='15'>kb</text></svg>">
             {STYLE}
         </head>
         <body>
