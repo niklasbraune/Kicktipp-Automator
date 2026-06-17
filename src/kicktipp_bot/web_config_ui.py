@@ -11,13 +11,15 @@ from .models.game import Game
 from .core.authentication import Authenticator, AuthenticationError
 from .webdriver.webdriver_manager import WebDriverManager
 from .config import Config
+from .health import health_status
 
 app = Flask(__name__)
 
-UI_VERSION = "1.1.0"
+UI_VERSION = "1.3.0"
 
 CONFIG_FILE_PATH = os.getenv("CONFIG_FILE_PATH", "config.json")
 CONFIG_UI_PORT = int(os.getenv("CONFIG_UI_PORT", "8000"))
+HEALTH_PORT = int(os.getenv("HEALTH_CHECK_PORT", "8080"))
 
 DEFAULT_ENV_KEYS: List[str] = [
     "KICKTIPP_EMAIL",
@@ -78,41 +80,36 @@ FIELD_META = {
     "TZ": ("Zeitzone", "z. B. Europe/Berlin"),
 }
 
-# Logically grouped sections, rendered as cards in the order defined here.
+# (id, title, subtitle, keys, default_open)
 SECTIONS = [
     (
         "zugangsdaten",
         "Zugangsdaten",
         "Login-Daten für deine Kicktipp-Gruppe.",
         ["KICKTIPP_EMAIL", "KICKTIPP_PASSWORD", "KICKTIPP_NAME_OF_COMPETITION"],
+        True,
     ),
     (
         "zeitsteuerung",
         "Zeitsteuerung",
         "Wann und wie oft der Bot aktiv wird.",
         ["KICKTIPP_HOURS_UNTIL_GAME", "KICKTIPP_RUN_EVERY_X_MINUTES", "TZ"],
+        False,
     ),
     (
         "verhalten",
         "Verhalten & Tipp‑Schema",
         "Tippstrategie und Sicherheitsschalter.",
         ["TIP_SCHEMA", "OVERWRITE_TIPS", "DRY_RUN", "SUBMIT_BLOCKER"],
+        False,
     ),
     (
         "benachrichtigungen",
         "Benachrichtigungen",
         "Push-Nachrichten via Pushover, sobald der Bot tippt.",
         ["PUSHOVER_USER_KEY", "PUSHOVER_API_TOKEN", "PUSHOVER_DEVICE", "PUSHOVER_PRIORITY", "PUSHOVER_SOUND"],
+        False,
     ),
-]
-
-NAV_ITEMS = [
-    ("zugangsdaten", "Zugangsdaten"),
-    ("zeitsteuerung", "Zeitsteuerung"),
-    ("verhalten", "Verhalten & Schema"),
-    ("benachrichtigungen", "Benachrichtigungen"),
-    ("quoten-test", "Quoten-Test"),
-    ("pushover-test", "Pushover-Test"),
 ]
 
 
@@ -234,6 +231,7 @@ def _render_section(
     keys: List[str],
     values: Dict[str, str],
     missing_required: set,
+    default_open: bool = True,
 ) -> str:
     fields_html = "".join(_render_field(k, values, missing_required) for k in keys)
 
@@ -246,15 +244,19 @@ def _render_section(
             '<div id="login-test-result" class="alert" style="display:none;margin-top:10px;"></div>'
         )
 
+    collapsed_class = "" if default_open else " collapsed"
+    body_style = "" if default_open else ' style="display:none"'
+
     return f"""
-    <section id="{section_id}" class="card">
-        <div class="card-header">
+    <section id="{section_id}" class="card{collapsed_class}">
+        <div class="card-header collapsible">
             <div>
                 <strong>{title}</strong>
                 <div class="notice">{subtitle}</div>
             </div>
+            <span class="chevron">&#8250;</span>
         </div>
-        <div class="card-body">
+        <div class="card-body"{body_style}>
             <div class="form-grid">{fields_html}</div>
             {extra}
         </div>
@@ -264,6 +266,7 @@ def _render_section(
 
 STYLE = """
 <style>
+    /* ── Theme variables ──────────────────────────────────── */
     :root {
         color-scheme: light dark;
         --bg: #0b1020;
@@ -275,14 +278,15 @@ STYLE = """
         --danger: #ff7b7b;
         --warn: #ffd166;
         --border: rgba(255,255,255,0.08);
-        --shadow: 0 10px 30px rgba(0,0,0,0.25);
+        --shadow: 0 4px 20px rgba(0,0,0,0.2);
         --brand-red: #c0392b;
         --brand-red-dark: #962e22;
-        --sidebar-active-bg: rgba(192,57,43,0.14);
+        --tip-badge-bg: #6ea8fe;
+        --tip-badge-text: #0b1020;
     }
     @media (prefers-color-scheme: light) {
-        :root {
-            --bg: #f5f7fb;
+        html:not([data-theme="dark"]) {
+            --bg: #f0f2f7;
             --card: #ffffff;
             --text: #0c1324;
             --muted: #5b6780;
@@ -290,10 +294,25 @@ STYLE = """
             --accent-2: #059669;
             --danger: #dc2626;
             --warn: #d97706;
-            --border: rgba(10,20,40,0.08);
-            --shadow: 0 10px 30px rgba(10,20,40,0.12);
-            --sidebar-active-bg: rgba(192,57,43,0.08);
+            --border: rgba(10,20,40,0.09);
+            --shadow: 0 4px 20px rgba(10,20,40,0.08);
+            --tip-badge-bg: #2563eb;
+            --tip-badge-text: #fff;
         }
+    }
+    html[data-theme="light"] {
+        --bg: #f0f2f7;
+        --card: #ffffff;
+        --text: #0c1324;
+        --muted: #5b6780;
+        --accent: #2563eb;
+        --accent-2: #059669;
+        --danger: #dc2626;
+        --warn: #d97706;
+        --border: rgba(10,20,40,0.09);
+        --shadow: 0 4px 20px rgba(10,20,40,0.08);
+        --tip-badge-bg: #2563eb;
+        --tip-badge-text: #fff;
     }
     * { box-sizing: border-box; }
     body {
@@ -301,316 +320,444 @@ STYLE = """
         font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
         background: var(--bg);
         color: var(--text);
+        transition: background 0.2s, color 0.2s;
     }
 
+    /* ── Topbar ─────────────────────────────────────────── */
     .topbar {
         background: linear-gradient(135deg, var(--brand-red), var(--brand-red-dark));
         color: #fff;
-        padding: 16px 24px;
+        padding: 13px 24px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        box-shadow: var(--shadow);
+        box-shadow: 0 2px 12px rgba(0,0,0,0.3);
     }
     .brand { font-size: 22px; font-weight: 800; letter-spacing: 0.2px; }
-    .brand span { font-weight: 400; opacity: 0.85; }
-    .status-pill {
-        display: flex; align-items: center; gap: 8px;
-        background: rgba(255,255,255,0.18);
-        padding: 7px 14px; border-radius: 999px;
-        font-size: 13px; font-weight: 600;
+    .brand span { font-weight: 400; opacity: 0.8; }
+    .theme-btn {
+        background: rgba(255,255,255,0.15);
+        border: 1px solid rgba(255,255,255,0.25);
+        color: #fff;
+        width: 34px; height: 34px;
+        border-radius: 9px;
+        cursor: pointer;
+        font-size: 17px;
+        display: flex; align-items: center; justify-content: center;
+        transition: background 0.15s;
+        line-height: 1;
     }
-    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; }
-    .status-pill.status-success { background: rgba(54,211,153,0.3); }
-    .status-pill.status-success .status-dot { background: #1fa97c; }
-    .status-pill.status-warn { background: rgba(255,209,102,0.3); }
-    .status-pill.status-warn .status-dot { background: #b97a06; }
-    .status-pill.status-danger { background: rgba(255,123,123,0.3); }
-    .status-pill.status-danger .status-dot { background: #c23a3a; }
+    .theme-btn:hover { background: rgba(255,255,255,0.28); }
 
+    /* ── Subheader ──────────────────────────────────────── */
     .subheader {
         background: var(--card);
         border-bottom: 1px solid var(--border);
-        padding: 12px 24px;
+        padding: 10px 24px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 10px;
         flex-wrap: wrap;
     }
-    .subheader .page-title { font-weight: 700; font-size: 16px; }
-    .subheader .meta { color: var(--muted); font-size: 13px; display: flex; gap: 16px; flex-wrap: wrap; }
+    .subheader-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .subheader .page-title { font-weight: 700; font-size: 15px; margin-right: 4px; }
+    .subheader .meta { color: var(--muted); font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 
-    .layout {
-        display: flex;
-        max-width: 1280px;
-        margin: 0 auto;
-        gap: 24px;
-        padding: 24px;
-        align-items: flex-start;
+    /* ── Status pill ────────────────────────────────────── */
+    .status-pill {
+        display: inline-flex; align-items: center; gap: 7px;
+        padding: 4px 11px; border-radius: 999px;
+        font-size: 12px; font-weight: 700;
+        border: 1px solid transparent;
+        background: rgba(127,127,127,0.1);
+        color: var(--muted);
     }
-    .sidebar {
-        width: 230px;
-        flex-shrink: 0;
-        position: sticky;
-        top: 24px;
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+    .status-pill.status-success { background: rgba(54,211,153,0.14); border-color: rgba(54,211,153,0.28); color: #25a878; }
+    .status-pill.status-success .status-dot { background: #25a878; }
+    .status-pill.status-warn { background: rgba(255,209,102,0.14); border-color: rgba(255,209,102,0.28); color: #b97a06; }
+    .status-pill.status-warn .status-dot { background: #b97a06; }
+    .status-pill.status-danger { background: rgba(220,38,38,0.1); border-color: rgba(220,38,38,0.22); color: var(--danger); }
+    .status-pill.status-danger .status-dot { background: var(--danger); }
+    .status-pill.status-paused { background: rgba(110,168,254,0.12); border-color: rgba(110,168,254,0.25); color: var(--accent); }
+    .status-pill.status-paused .status-dot { background: var(--accent); }
+
+    /* ── Control buttons ────────────────────────────────── */
+    .btn-stop  { background: rgba(220,38,38,0.09);  color: var(--danger); border: 1px solid rgba(220,38,38,0.25); }
+    .btn-start { background: rgba(54,211,153,0.09); color: #25a878;       border: 1px solid rgba(54,211,153,0.25); }
+    .btn-run   { background: rgba(110,168,254,0.1); color: var(--accent);  border: 1px solid rgba(110,168,254,0.25); }
+    .btn-stop:hover  { background: rgba(220,38,38,0.18); }
+    .btn-start:hover { background: rgba(54,211,153,0.18); }
+    .btn-run:hover   { background: rgba(110,168,254,0.2); }
+
+    /* ── Layout ─────────────────────────────────────────── */
+    .layout {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 28px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+    }
+    @media (max-width: 600px) { .layout { padding: 16px; } }
+
+    /* ── Cards ──────────────────────────────────────────── */
+    .card {
         background: var(--card);
         border: 1px solid var(--border);
-        border-radius: 14px;
-        padding: 10px;
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
     }
-    .nav-item {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 10px 14px;
-        border-radius: 10px;
-        color: var(--text);
-        text-decoration: none;
-        font-size: 14px;
-        border-left: 3px solid transparent;
-        margin-bottom: 2px;
+    .card-header { padding: 16px 20px; border-bottom: 1px solid var(--border); }
+    .card-header.collapsible {
+        cursor: pointer; user-select: none;
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
     }
-    .nav-item:hover { background: rgba(127,127,127,0.08); }
-    .nav-item.active {
-        border-left-color: var(--brand-red);
-        background: var(--sidebar-active-bg);
-        color: var(--brand-red);
-        font-weight: 700;
-    }
-    .dot-alert { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); margin-left: auto; }
-
-    .content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
-
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow); }
-    .card-header { padding: 18px 20px; border-bottom: 1px solid var(--border); }
+    .card-header.collapsible:hover { background: rgba(127,127,127,0.04); }
+    .chevron { font-size: 20px; color: var(--muted); transition: transform 0.22s ease; flex-shrink: 0; line-height: 1; }
+    .card.collapsed .chevron { transform: rotate(-90deg); }
     .card-body { padding: 20px; }
 
+    /* ── Alerts ─────────────────────────────────────────── */
     .alert { padding: 12px 14px; border-radius: 12px; margin-bottom: 14px; border: 1px solid transparent; }
-    .alert-danger { background: rgba(255,123,123,0.12); border-color: rgba(255,123,123,0.35); color: var(--danger); }
-    .alert-warn { background: rgba(255,209,102,0.12); border-color: rgba(255,209,102,0.35); color: var(--warn); }
-    .alert-success { background: rgba(54,211,153,0.12); border-color: rgba(54,211,153,0.35); color: var(--accent-2); }
+    .alert-danger  { background: rgba(255,123,123,0.12); border-color: rgba(255,123,123,0.35); color: var(--danger); }
+    .alert-warn    { background: rgba(255,209,102,0.12); border-color: rgba(255,209,102,0.35); color: var(--warn); }
+    .alert-success { background: rgba(54,211,153,0.12);  border-color: rgba(54,211,153,0.35);  color: #25a878; }
 
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
-    @media (max-width: 900px) { .form-grid { grid-template-columns: 1fr; } }
+    /* ── Form fields ────────────────────────────────────── */
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+    @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } }
     .field { display: flex; flex-direction: column; gap: 6px; }
     .field label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
     .field label .req { color: var(--danger); }
     .field input, .field select {
-        width: 100%;
-        padding: 10px 12px;
-        border-radius: 10px;
+        width: 100%; padding: 10px 12px; border-radius: 10px;
         border: 1px solid var(--border);
-        background: var(--card);
-        color: var(--text);
-        outline: none;
+        background: var(--bg); color: var(--text); outline: none; font-size: 14px;
     }
     .field select option { color: var(--text); background: var(--card); }
-    .field input:focus, .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(110,168,254,0.25); }
+    .field input:focus, .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(110,168,254,0.2); }
     .field input.required-missing { border-color: rgba(220,38,38,0.6); box-shadow: 0 0 0 2px rgba(220,38,38,0.15); }
 
+    /* ── Segmented switch ───────────────────────────────── */
     .switch-group { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; width: fit-content; }
     .switch-input { display: none; }
     .switch-label { padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer; color: var(--muted); transition: background .15s, color .15s; }
     .switch-label.switch-on { border-right: 1px solid var(--border); }
-    .switch-input:checked + .switch-label.switch-on { background: var(--accent-2); color: #06281c; }
-    .switch-input:checked + .switch-label.switch-off { background: rgba(127,127,127,0.25); color: var(--text); }
+    .switch-input:checked + .switch-label.switch-on  { background: var(--accent-2); color: #06281c; }
+    .switch-input:checked + .switch-label.switch-off { background: rgba(127,127,127,0.2); color: var(--text); }
 
+    /* ── Generic buttons ────────────────────────────────── */
     .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
     .btn {
-        padding: 10px 16px; border-radius: 12px; border: 1px solid transparent;
-        font-weight: 600; cursor: pointer;
+        padding: 10px 18px; border-radius: 12px; border: 1px solid transparent;
+        font-weight: 600; font-size: 14px; cursor: pointer;
         background: linear-gradient(135deg, var(--accent), #8ab4ff);
-        color: #0b1020;
+        color: #0b1020; transition: opacity .15s;
     }
+    .btn:hover { opacity: 0.88; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-outline { background: transparent; color: var(--text); border-color: var(--border); }
+    .btn-sm { padding: 5px 13px; font-size: 13px; border-radius: 9px; }
     .notice { color: var(--muted); font-size: 12px; }
 
-    .test-form { display: grid; gap: 10px; }
+    /* ── Tips table ─────────────────────────────────────── */
+    .tips-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .tips-table th {
+        text-align: left; color: var(--muted);
+        font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
+        padding: 8px 14px; border-bottom: 1px solid var(--border); font-weight: 600;
+    }
+    .tips-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); }
+    .tips-table tr:last-child td { border-bottom: none; }
+    .tips-table tr:hover td { background: rgba(127,127,127,0.04); }
+    .tip-badge {
+        display: inline-block;
+        background: var(--tip-badge-bg); color: var(--tip-badge-text);
+        padding: 2px 11px; border-radius: 7px; font-weight: 800; font-size: 14px; letter-spacing: 0.04em;
+    }
+    .schema-tag {
+        display: inline-block; background: rgba(127,127,127,0.12);
+        color: var(--muted); padding: 2px 8px; border-radius: 6px; font-size: 12px;
+    }
+
+    /* ── Test form ──────────────────────────────────────── */
     .checkbox { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
     .checkbox label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
-
-    @media (max-width: 860px) {
-        .layout { flex-direction: column; padding: 16px; }
-        .sidebar { width: 100%; position: static; }
-        .sidebar nav { display: flex; gap: 4px; overflow-x: auto; }
-        .nav-item { border-left: none; border-bottom: 3px solid transparent; white-space: nowrap; }
-        .nav-item.active { border-left-color: transparent; border-bottom-color: var(--brand-red); }
-    }
 </style>
 """
 
 SCRIPT = """
 <script>
 (function () {
-    const form = document.getElementById('test-form');
-    const result = document.getElementById('test-result');
 
-    form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        result.style.display = 'none';
-        result.className = 'alert';
+    /* ── Dark/Light theme toggle ────────────────────────── */
+    var themeBtn = document.getElementById('theme-toggle');
+    var html = document.documentElement;
 
-        const formData = new FormData(form);
-        try {
-            const res = await fetch('/test', { method: 'POST', body: formData });
-            const data = await res.json();
+    function isDarkMode() {
+        var t = html.getAttribute('data-theme');
+        if (t === 'dark') return true;
+        if (t === 'light') return false;
+        return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
 
-            if (!res.ok || data.error) {
-                result.classList.add('alert-danger');
-                result.textContent = data.error || 'Unbekannter Fehler';
-                result.style.display = 'block';
-                return;
-            }
+    function applyThemeIcon() {
+        if (!themeBtn) return;
+        themeBtn.textContent = isDarkMode() ? '☀' : '☽';
+        themeBtn.title = isDarkMode() ? 'Zum hellen Modus wechseln' : 'Zum dunklen Modus wechseln';
+    }
 
-            const tip = data.tip ? data.tip[0] + ' : ' + data.tip[1] : '-';
-            const lines = [
-                'Spiel: ' + data.home_team + ' vs ' + data.away_team,
-                'Schema: ' + data.schema,
-                'Quoten: ' + (Array.isArray(data.quotes) ? data.quotes.join(' / ') : data.quotes),
-                'Ergebnis-Tipp: ' + tip,
-                'Submit-Blocker: ' + (data.submit_blocker ? 'aktiv' : 'inaktiv')
-            ];
+    var savedTheme = localStorage.getItem('kb-theme');
+    if (savedTheme) html.setAttribute('data-theme', savedTheme);
+    applyThemeIcon();
 
-            result.classList.add('alert-warn');
-            result.innerHTML = '<strong>Test-Ergebnis</strong><br/>' + lines.join('<br/>');
-            result.style.display = 'block';
-        } catch (err) {
-            result.classList.add('alert-danger');
-            result.textContent = 'Fehler beim Test: ' + err;
-            result.style.display = 'block';
-        }
+    if (themeBtn) {
+        themeBtn.addEventListener('click', function() {
+            var newTheme = isDarkMode() ? 'light' : 'dark';
+            html.setAttribute('data-theme', newTheme);
+            localStorage.setItem('kb-theme', newTheme);
+            applyThemeIcon();
+        });
+    }
+
+    /* ── Collapsible sections ───────────────────────────── */
+    document.querySelectorAll('.card-header.collapsible').forEach(function(header) {
+        header.addEventListener('click', function() {
+            var card = header.closest('.card');
+            var body = card.querySelector('.card-body');
+            var collapsed = card.classList.toggle('collapsed');
+            body.style.display = collapsed ? 'none' : '';
+        });
     });
 
-    const pushBtn = document.getElementById('pushover-test-btn');
-    const pushResult = document.getElementById('pushover-test-result');
-    const pushMessage = document.getElementById('pushover-test-message');
+    /* ── Status-Polling (same-origin proxy) ─────────────── */
+    var statusPill  = document.getElementById('bot-status-pill');
+    var statusText  = document.getElementById('bot-status-text');
+    var lastRunEl   = document.getElementById('last-run-text');
+    var countdownEl = document.getElementById('countdown-text');
+    var toggleBtn   = document.getElementById('bot-toggle-btn');
+    var runNowBtn   = document.getElementById('run-now-btn');
 
-    pushBtn.addEventListener('click', async () => {
-        pushResult.style.display = 'block';
-        pushResult.className = 'alert alert-warn';
-        pushResult.textContent = 'Testbenachrichtigung wird gesendet...';
+    var _nextRunAt = null;
 
-        try {
-            const res = await fetch('/test-pushover', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ message: pushMessage.value || '' })
-            });
-            const data = await res.json();
-            if (!res.ok || data.error) {
-                pushResult.className = 'alert alert-danger';
-                pushResult.textContent = data.error || 'Pushover-Test fehlgeschlagen';
-                return;
-            }
-            pushResult.className = 'alert alert-success';
-            pushResult.textContent = data.message || 'Pushover-Test gesendet';
-        } catch (err) {
-            pushResult.className = 'alert alert-danger';
-            pushResult.textContent = 'Fehler beim Pushover-Test: ' + err;
+    function setStatus(label, cssClass) {
+        if (!statusPill) return;
+        statusPill.className = 'status-pill ' + cssClass;
+        if (statusText) statusText.textContent = label;
+    }
+
+    function updateToggleBtn(paused) {
+        if (!toggleBtn) return;
+        if (paused) {
+            toggleBtn.textContent = 'Fortsetzen';
+            toggleBtn.className = 'btn btn-sm btn-start';
+            toggleBtn.dataset.action = 'resume';
+        } else {
+            toggleBtn.textContent = 'Pausieren';
+            toggleBtn.className = 'btn btn-sm btn-stop';
+            toggleBtn.dataset.action = 'pause';
         }
-    });
+    }
 
-    const loginBtn = document.getElementById('login-test-btn');
-    const loginResult = document.getElementById('login-test-result');
-    if (loginBtn) {
-        loginBtn.addEventListener('click', async () => {
-            loginResult.style.display = 'block';
-            loginResult.className = 'alert alert-warn';
-            loginResult.textContent = 'Login wird getestet... (kann einige Sekunden dauern)';
+    async function refreshStatus() {
+        try {
+            var res = await fetch('/api/status');
+            if (!res.ok) throw new Error('not ok');
+            var data = await res.json();
+            var status = String(data.status || '').toLowerCase();
+            var paused = data.paused === true;
 
+            if (paused || status === 'paused') {
+                setStatus('Pausiert', 'status-paused');
+            } else if (['healthy', 'ready', 'sleeping'].includes(status)) {
+                setStatus('Läuft', 'status-success');
+            } else if (status === 'waiting') {
+                setStatus('Wartet', 'status-warn');
+            } else if (status === 'error') {
+                setStatus('Fehler', 'status-danger');
+            } else if (status === 'starting') {
+                setStatus('Startet', 'status-warn');
+            } else if (status === 'unreachable') {
+                setStatus('Gestoppt', 'status-danger');
+            } else {
+                setStatus('Unbekannt', '');
+            }
+
+            updateToggleBtn(paused || status === 'paused');
+
+            _nextRunAt = data.next_run_at ? new Date(data.next_run_at) : null;
+
+            if (lastRunEl) {
+                lastRunEl.textContent = data.last_successful_run
+                    ? 'Letzter Lauf: ' + new Date(data.last_successful_run).toLocaleString('de-DE', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+                    : '';
+            }
+
+            updateTipsTable(data.last_tips || []);
+        } catch (err) {
+            setStatus('Gestoppt', 'status-danger');
+        }
+    }
+
+    /* ── Countdown timer (ticks every second) ───────────── */
+    function tickCountdown() {
+        if (!countdownEl) return;
+        if (!_nextRunAt) { countdownEl.textContent = ''; return; }
+        var remaining = Math.floor((_nextRunAt - Date.now()) / 1000);
+        if (remaining <= 0) { countdownEl.textContent = 'Läuft gleich…'; return; }
+        var h = Math.floor(remaining / 3600);
+        var m = Math.floor((remaining % 3600) / 60);
+        var s = remaining % 60;
+        var str = 'Nächster Lauf in ';
+        if (h > 0) str += h + 'h ' + m + 'min';
+        else if (m > 0) str += m + 'min ' + s + 's';
+        else str += s + 's';
+        countdownEl.textContent = str;
+    }
+    setInterval(tickCountdown, 1000);
+
+    /* ── Pause/Resume ───────────────────────────────────── */
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', async function() {
+            var action = toggleBtn.dataset.action || 'pause';
+            toggleBtn.disabled = true;
             try {
-                const res = await fetch('/test-login', { method: 'POST' });
-                const data = await res.json();
-                if (!res.ok || data.error) {
-                    loginResult.className = 'alert alert-danger';
-                    loginResult.textContent = data.error || 'Login-Test fehlgeschlagen';
-                    return;
-                }
-                loginResult.className = 'alert alert-success';
-                loginResult.textContent = data.message || 'Login erfolgreich';
-            } catch (err) {
-                loginResult.className = 'alert alert-danger';
-                loginResult.textContent = 'Fehler beim Login-Test: ' + err;
+                await fetch('/api/' + action, { method: 'POST' });
+                await refreshStatus();
+            } finally {
+                toggleBtn.disabled = false;
             }
         });
     }
 
-    const statusPill = document.getElementById('bot-status-pill');
-    const statusText = document.getElementById('bot-status-text');
-    const statusNote = document.getElementById('bot-status-note');
-    const lastRunEl = document.getElementById('last-run-text');
-
-    const setStatus = (label, className, note) => {
-        if (!statusPill) return;
-        statusPill.className = 'status-pill ' + className;
-        if (statusText) statusText.textContent = label;
-        if (statusNote) statusNote.textContent = note || '';
-    };
-
-    const refreshStatus = async () => {
-        const host = window.location.hostname;
-        const url = 'http://' + host + ':8080/status';
-        try {
-            const res = await fetch(url, { cache: 'no-store' });
-            if (!res.ok) {
-                throw new Error('Status nicht verfuegbar');
+    /* ── Run Now ────────────────────────────────────────── */
+    if (runNowBtn) {
+        runNowBtn.addEventListener('click', async function() {
+            runNowBtn.disabled = true;
+            runNowBtn.textContent = '⏳ Gestartet…';
+            _nextRunAt = null;
+            if (countdownEl) countdownEl.textContent = '';
+            try {
+                await fetch('/api/run', { method: 'POST' });
+                await refreshStatus();
+            } finally {
+                setTimeout(function() {
+                    runNowBtn.disabled = false;
+                    runNowBtn.textContent = 'Jetzt ausführen';
+                }, 4000);
             }
-            const data = await res.json();
-            const status = String(data.status || '').toLowerCase();
-            let note = data.last_error || '';
-            if (note.startsWith('Fehlende Pflichtwerte:')) {
-                note = '';
-            }
+        });
+    }
 
-            if (['healthy', 'ready', 'sleeping'].includes(status)) {
-                setStatus('Laeuft', 'status-success', note);
-            } else if (status === 'waiting') {
-                setStatus('Wartet', 'status-warn', note || 'Warte auf Konfiguration');
-            } else if (status === 'error') {
-                setStatus('Fehler', 'status-danger', note);
-            } else if (status === 'starting') {
-                setStatus('Startet', '', note);
-            } else {
-                setStatus('Unbekannt', '', note);
-            }
+    /* ── Tips table ─────────────────────────────────────── */
+    var tipsCard  = document.getElementById('tips-card');
+    var tipsTbody = document.getElementById('tips-tbody');
+    var tipsCount = document.getElementById('tips-count');
 
-            if (lastRunEl) {
-                lastRunEl.textContent = data.last_successful_run
-                    ? 'Letzter Lauf: ' + new Date(data.last_successful_run).toLocaleString('de-DE')
-                    : 'Noch kein erfolgreicher Lauf';
-            }
-        } catch (err) {
-            setStatus('Gestoppt', 'status-danger', 'Statusserver nicht erreichbar');
-            if (lastRunEl) lastRunEl.textContent = '';
+    function updateTipsTable(tips) {
+        if (!tipsCard || !tipsTbody) return;
+        if (!tips || tips.length === 0) {
+            tipsCard.style.display = 'none';
+            return;
         }
-    };
+        tipsCard.style.display = '';
+        if (tipsCount) tipsCount.textContent = tips.length + ' Tipp' + (tips.length !== 1 ? 's' : '');
+
+        tipsTbody.innerHTML = tips.map(function(t) {
+            var dt = t.game_time ? new Date(t.game_time).toLocaleString('de-DE', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '';
+            var q = Array.isArray(t.quotes) ? t.quotes.join(' / ') : (t.quotes || '');
+            return '<tr>' +
+                '<td>' + (t.home_team || '') + ' <span style="opacity:.45">vs</span> ' + (t.away_team || '') + '</td>' +
+                '<td><span class="tip-badge">' + (t.tip || '') + '</span></td>' +
+                '<td><span class="schema-tag">' + (t.schema || '') + '</span></td>' +
+                '<td style="color:var(--muted);font-size:13px">' + q + '</td>' +
+                '<td style="color:var(--muted);font-size:13px;white-space:nowrap">' + dt + '</td>' +
+                '</tr>';
+        }).join('');
+    }
+
+    /* ── Login-Test ─────────────────────────────────────── */
+    var loginBtn = document.getElementById('login-test-btn');
+    var loginResult = document.getElementById('login-test-result');
+    if (loginBtn) {
+        loginBtn.addEventListener('click', async function() {
+            loginResult.style.display = 'block';
+            loginResult.className = 'alert alert-warn';
+            loginResult.textContent = 'Login wird getestet… (kann einige Sekunden dauern)';
+            try {
+                var res = await fetch('/test-login', { method: 'POST' });
+                var data = await res.json();
+                loginResult.className = (!res.ok || data.error) ? 'alert alert-danger' : 'alert alert-success';
+                loginResult.textContent = data.error || data.message || 'OK';
+            } catch (err) {
+                loginResult.className = 'alert alert-danger';
+                loginResult.textContent = 'Fehler: ' + err;
+            }
+        });
+    }
+
+    /* ── Pushover-Test ──────────────────────────────────── */
+    var pushBtn = document.getElementById('pushover-test-btn');
+    var pushResult = document.getElementById('pushover-test-result');
+    var pushMessage = document.getElementById('pushover-test-message');
+    if (pushBtn) {
+        pushBtn.addEventListener('click', async function() {
+            pushResult.style.display = 'block';
+            pushResult.className = 'alert alert-warn';
+            pushResult.textContent = 'Wird gesendet…';
+            try {
+                var res = await fetch('/test-pushover', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: pushMessage ? pushMessage.value : '' })
+                });
+                var data = await res.json();
+                pushResult.className = (!res.ok || data.error) ? 'alert alert-danger' : 'alert alert-success';
+                pushResult.textContent = data.error || data.message || 'OK';
+            } catch (err) {
+                pushResult.className = 'alert alert-danger';
+                pushResult.textContent = 'Fehler: ' + err;
+            }
+        });
+    }
+
+    /* ── Quoten-Test form ───────────────────────────────── */
+    var testForm = document.getElementById('test-form');
+    var testResult = document.getElementById('test-result');
+    if (testForm) {
+        testForm.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            testResult.style.display = 'none';
+            testResult.className = 'alert';
+            try {
+                var res = await fetch('/test', { method: 'POST', body: new FormData(testForm) });
+                var data = await res.json();
+                if (!res.ok || data.error) {
+                    testResult.className = 'alert alert-danger';
+                    testResult.textContent = data.error || 'Unbekannter Fehler';
+                } else {
+                    var tip = data.tip ? data.tip[0] + ':' + data.tip[1] : '-';
+                    testResult.className = 'alert alert-warn';
+                    testResult.innerHTML = '<strong>Ergebnis</strong><br/>' +
+                        data.home_team + ' vs ' + data.away_team + '<br/>' +
+                        'Tipp: <strong>' + tip + '</strong> &nbsp; Schema: ' + data.schema + '<br/>' +
+                        'Quoten: ' + (Array.isArray(data.quotes) ? data.quotes.join(' / ') : data.quotes);
+                }
+                testResult.style.display = 'block';
+            } catch (err) {
+                testResult.className = 'alert alert-danger';
+                testResult.textContent = 'Fehler: ' + err;
+                testResult.style.display = 'block';
+            }
+        });
+    }
 
     refreshStatus();
-    setInterval(refreshStatus, 15000);
+    setInterval(refreshStatus, 10000);
 
-    const navItems = document.querySelectorAll('.nav-item');
-    const sections = Array.from(navItems)
-        .map((a) => document.getElementById(a.dataset.section))
-        .filter(Boolean);
-
-    const setActive = (id) => {
-        navItems.forEach((a) => a.classList.toggle('active', a.dataset.section === id));
-    };
-
-    if (sections.length && 'IntersectionObserver' in window) {
-        const observer = new IntersectionObserver(
-            (entries) => {
-                const visible = entries
-                    .filter((e) => e.isIntersecting)
-                    .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-                if (visible.length) setActive(visible[0].target.id);
-            },
-            { rootMargin: '-15% 0px -60% 0px', threshold: [0, 0.25, 0.5, 1] }
-        );
-        sections.forEach((s) => observer.observe(s));
-        setActive(sections[0].id);
-    }
 })();
 </script>
 """
@@ -634,7 +781,7 @@ def index():
 
     saved_block = ""
     if saved_message:
-        saved_block = "<div class='alert alert-success'><strong>Änderungen aktiv</strong> – Konfiguration wurde übernommen.</div>"
+        saved_block = "<div class='alert alert-success'><strong>Gespeichert</strong> – Konfiguration wurde übernommen.</div>"
 
     exported_block = ""
     if exported_message:
@@ -644,15 +791,9 @@ def index():
     if str(values.get("DRY_RUN", "")).lower() == "true":
         dry_run_block = "<div class='alert alert-warn'><strong>Dry-Run aktiv:</strong> Tipps werden nicht abgesendet.</div>"
 
-    nav_links = []
-    for sid, label in NAV_ITEMS:
-        dot = '<span class="dot-alert"></span>' if sid == "zugangsdaten" and missing_required else ""
-        nav_links.append(f'<a href="#{sid}" class="nav-item" data-section="{sid}">{label}{dot}</a>')
-    nav_html = "".join(nav_links)
-
     sections_html = "".join(
-        _render_section(sid, title, subtitle, keys, values, missing_required)
-        for sid, title, subtitle, keys in SECTIONS
+        _render_section(sid, title, subtitle, keys, values, missing_required, default_open)
+        for sid, title, subtitle, keys, default_open in SECTIONS
     )
 
     schema_test_options = "".join(f'<option value="{o}">{o}</option>' for o in TIP_SCHEMA_OPTIONS)
@@ -660,102 +801,126 @@ def index():
     body = f"""
         <div class="topbar">
             <div class="brand">kicktipp<span>-bot</span></div>
-            <div class="status-pill" id="bot-status-pill">
-                <span class="status-dot"></span>
-                <span id="bot-status-text">Unbekannt</span>
-            </div>
+            <button id="theme-toggle" class="theme-btn" title="Theme wechseln">&#9728;</button>
         </div>
         <div class="subheader">
-            <div class="page-title">Konfiguration</div>
+            <div class="subheader-left">
+                <div class="page-title">Konfiguration</div>
+                <div class="status-pill" id="bot-status-pill">
+                    <span class="status-dot"></span>
+                    <span id="bot-status-text">...</span>
+                </div>
+                <button id="bot-toggle-btn" class="btn btn-sm btn-stop" data-action="pause">Pausieren</button>
+                <button id="run-now-btn" class="btn btn-sm btn-run">Jetzt ausführen</button>
+            </div>
             <div class="meta">
                 <span>v{UI_VERSION}</span>
-                <span id="last-run-text">Letzter Lauf: –</span>
-                <span id="bot-status-note"></span>
+                <span id="last-run-text"></span>
+                <span id="countdown-text"></span>
             </div>
         </div>
         <div class="layout">
-            <aside class="sidebar">
-                <nav>{nav_html}</nav>
-            </aside>
-            <main class="content">
-                {error_block}
-                {saved_block}
-                {exported_block}
-                {dry_run_block}
+            {error_block}
+            {saved_block}
+            {exported_block}
+            {dry_run_block}
 
-                <form method="post" action="/save">
-                    {sections_html}
+            <section id="tips-card" class="card" style="display:none">
+                <div class="card-header collapsible">
+                    <div>
+                        <strong>Letzte Tipps</strong>
+                        <div class="notice" id="tips-count"></div>
+                    </div>
+                    <span class="chevron">&#8250;</span>
+                </div>
+                <div class="card-body" style="padding:0">
+                    <table class="tips-table">
+                        <thead>
+                            <tr>
+                                <th>Spiel</th>
+                                <th>Tipp</th>
+                                <th>Schema</th>
+                                <th>Quoten</th>
+                                <th>Anstoß</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tips-tbody"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <form method="post" action="/save">
+                {sections_html}
+                <div class="actions" style="margin-top:8px;">
+                    <button class="btn" type="submit">Speichern</button>
+                    <button class="btn btn-outline" type="reset">Zurücksetzen</button>
+                    <button class="btn btn-outline" type="submit" formaction="/export-env">.env erstellen</button>
+                </div>
+                <div class="notice" style="margin-top:8px;">Änderungen werden beim nächsten Bot-Zyklus automatisch übernommen.</div>
+            </form>
+
+            <section class="card collapsed">
+                <div class="card-header collapsible">
+                    <div>
+                        <strong>Quoten-Test</strong>
+                        <div class="notice">Dry-Run der Tipp-Berechnung ohne Selenium.</div>
+                    </div>
+                    <span class="chevron">&#8250;</span>
+                </div>
+                <div class="card-body" style="display:none">
+                    <form class="form-grid" method="post" action="/test" id="test-form">
+                        <div class="field">
+                            <label>Heimteam</label>
+                            <input name="home_team" value="Team A" />
+                        </div>
+                        <div class="field">
+                            <label>Auswärtsteam</label>
+                            <input name="away_team" value="Team B" />
+                        </div>
+                        <div class="field" style="grid-column:1/-1">
+                            <label>Quoten (Format: 1.50,3.20,5.00)</label>
+                            <input name="quotes" value="1.50,3.20,5.00" />
+                        </div>
+                        <div class="field">
+                            <label>Schema</label>
+                            <select name="schema">{schema_test_options}</select>
+                        </div>
+                        <div class="field">
+                            <label>Submit‑Blocker</label>
+                            <div class="checkbox">
+                                <input type="checkbox" name="submit_blocker" value="true" />
+                                <span class="notice">Nur Test-Ausgabe</span>
+                            </div>
+                        </div>
+                        <div class="actions" style="grid-column:1/-1;margin-top:4px">
+                            <button class="btn" type="submit">Test ausführen</button>
+                        </div>
+                    </form>
+                    <div id="test-result" class="alert" style="display:none;margin-top:14px;"></div>
+                </div>
+            </section>
+
+            <section class="card collapsed">
+                <div class="card-header collapsible">
+                    <div>
+                        <strong>Pushover-Test</strong>
+                        <div class="notice">Sendet eine Testbenachrichtigung mit den aktuellen Pushover-Daten.</div>
+                    </div>
+                    <span class="chevron">&#8250;</span>
+                </div>
+                <div class="card-body" style="display:none">
+                    <div class="form-grid">
+                        <div class="field" style="grid-column:1/-1">
+                            <label>Nachricht</label>
+                            <input id="pushover-test-message" value="Testnachricht vom Kicktipp Bot" />
+                        </div>
+                    </div>
                     <div class="actions">
-                        <button class="btn" type="submit">Speichern</button>
-                        <button class="btn btn-outline" type="reset">Zurücksetzen</button>
-                        <button class="btn btn-outline" type="submit" formaction="/export-env">.env erstellen</button>
+                        <button class="btn" type="button" id="pushover-test-btn">Pushover testen</button>
                     </div>
-                    <div class="notice" style="margin-top:8px;">Änderungen werden automatisch übernommen, sobald gespeichert wurde.</div>
-                </form>
-
-                <section id="quoten-test" class="card">
-                    <div class="card-header">
-                        <div>
-                            <strong>Quoten-Test</strong>
-                            <div class="notice">Dry-Run der Tipp-Berechnung, ohne Selenium-Automation.</div>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <form class="test-form" method="post" action="/test" id="test-form">
-                            <div class="form-grid">
-                                <div class="field">
-                                    <label>Heimteam</label>
-                                    <input name="home_team" value="Team A" />
-                                </div>
-                                <div class="field">
-                                    <label>Auswärtsteam</label>
-                                    <input name="away_team" value="Team B" />
-                                </div>
-                                <div class="field" style="grid-column: 1 / -1;">
-                                    <label>Quoten (Format: 1.50,3.20,5.00)</label>
-                                    <input name="quotes" value="1.50,3.20,5.00" />
-                                </div>
-                                <div class="field">
-                                    <label>Schema</label>
-                                    <select name="schema">{schema_test_options}</select>
-                                </div>
-                                <div class="field">
-                                    <label>Submit‑Blocker</label>
-                                    <div class="checkbox">
-                                        <input type="checkbox" name="submit_blocker" value="true" />
-                                        <span class="notice">Nur Test-Ausgabe</span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="actions">
-                                <button class="btn" type="submit">Test ausführen</button>
-                            </div>
-                        </form>
-                        <div id="test-result" class="alert" style="display:none;margin-top:14px;"></div>
-                    </div>
-                </section>
-
-                <section id="pushover-test" class="card">
-                    <div class="card-header">
-                        <div>
-                            <strong>Pushover-Test</strong>
-                            <div class="notice">Sendet eine Testbenachrichtigung mit den aktuellen Pushover-Daten.</div>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <div class="form-grid">
-                            <div class="field" style="grid-column: 1 / -1;">
-                                <label>Nachricht</label>
-                                <input id="pushover-test-message" value="Testnachricht vom Kicktipp Bot" />
-                            </div>
-                        </div>
-                        <div class="actions">
-                            <button class="btn" type="button" id="pushover-test-btn">Pushover testen</button>
-                        </div>
-                        <div id="pushover-test-result" class="alert" style="display:none;margin-top:14px;"></div>
-                    </div>
-                </section>
-            </main>
+                    <div id="pushover-test-result" class="alert" style="display:none;margin-top:14px;"></div>
+                </div>
+            </section>
         </div>
     """
 
@@ -764,7 +929,7 @@ def index():
         <head>
             <meta charset="utf-8"/>
             <meta name="viewport" content="width=device-width, initial-scale=1" />
-            <title>Kicktipp Bot - Konfiguration</title>
+            <title>Kicktipp Bot</title>
             {STYLE}
         </head>
         <body>
@@ -787,7 +952,7 @@ def save():
 
     tip_schema = updates.get("TIP_SCHEMA")
     if tip_schema and tip_schema.lower() not in TIP_SCHEMA_OPTIONS:
-        return redirect(url_for("index", error="Ungültiges TIP_SCHEMA. Erlaubt: balanced, conservative, drawish, aggressive, optimized"))
+        return redirect(url_for("index", error="Ungültiges TIP_SCHEMA"))
 
     _write_config_file(CONFIG_FILE_PATH, updates)
     return redirect(url_for("index", saved="1"))
@@ -805,10 +970,7 @@ def export_env():
         _write_config_file(CONFIG_FILE_PATH, updates)
 
     file_values = _load_config_file(CONFIG_FILE_PATH)
-    env_lines = []
-    for key in all_keys:
-        value = file_values.get(key, "")
-        env_lines.append(f"{key}={value}")
+    env_lines = [f"{key}={file_values.get(key, '')}" for key in all_keys]
     with open(".env", "w", encoding="utf-8") as f:
         f.write("\n".join(env_lines) + "\n")
 
@@ -880,7 +1042,6 @@ def test_pushover():
             "message": message,
             "title": "Kicktipp Bot (Test)",
         }
-
         if Config.PUSHOVER_DEVICE:
             data["device"] = Config.PUSHOVER_DEVICE
         if Config.PUSHOVER_PRIORITY:
@@ -889,9 +1050,7 @@ def test_pushover():
             data["sound"] = Config.PUSHOVER_SOUND
 
         response = requests.post(
-            "https://api.pushover.net/1/messages.json",
-            data=data,
-            timeout=10
+            "https://api.pushover.net/1/messages.json", data=data, timeout=10
         )
         response.raise_for_status()
         return jsonify({"message": "Pushover-Test gesendet"})
@@ -900,6 +1059,37 @@ def test_pushover():
         return jsonify({"error": f"Pushover-Fehler: {e}"}), 502
     except Exception as e:
         return jsonify({"error": f"Unerwarteter Fehler: {e}"}), 500
+
+
+@app.get("/api/status")
+def api_status():
+    """Proxy to internal health server — avoids browser cross-origin issues."""
+    try:
+        r = requests.get(f"http://localhost:{HEALTH_PORT}/status", timeout=3)
+        return app.response_class(r.content, status=r.status_code, mimetype="application/json")
+    except Exception:
+        return jsonify({"status": "unreachable", "paused": False, "last_tips": [], "next_run_at": None}), 503
+
+
+@app.post("/api/pause")
+def api_pause():
+    health_status.mark_paused()
+    return jsonify({"status": "paused"})
+
+
+@app.post("/api/resume")
+def api_resume():
+    health_status.mark_resumed()
+    return jsonify({"status": "resumed"})
+
+
+@app.post("/api/run")
+def api_run():
+    """Trigger an immediate bot run, breaking out of the current sleep cycle."""
+    if health_status.paused:
+        health_status.paused = False
+    health_status.request_run()
+    return jsonify({"status": "run_requested"})
 
 
 def run_config_ui() -> None:

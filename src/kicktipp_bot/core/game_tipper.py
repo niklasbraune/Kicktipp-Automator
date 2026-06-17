@@ -17,6 +17,7 @@ from ..models.game import Game
 from .notifications import NotificationManager
 from ..utils.selenium_utils import SeleniumUtils
 from .table_processors import TimeExtractor, TableRowProcessor, GameDataExtractor
+from ..health import health_status
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ class GameTipper:
         self.processed_count = 0
         self.game_number = 0
         self.pending_notifications = []
+        self.pending_tip_records = []
 
     def tip_all_games(self) -> None:
         """Process and tip all available games."""
@@ -95,6 +97,7 @@ class GameTipper:
         self.processed_count = 0
         self.game_number = 0
         self.pending_notifications = []
+        self.pending_tip_records = []
         logger.debug("Reset processing state")
 
     def _update_last_seen_time(self, new_time: datetime, source: str) -> None:
@@ -261,6 +264,9 @@ class GameTipper:
                 self.pending_notifications.append(
                     (game_time, home_team, away_team, quotes, tip)
                 )
+                self.pending_tip_records.append(
+                    (game_time, home_team, away_team, quotes, tip, schema)
+                )
                 return True
             else:
                 logger.error(f"Failed to enter tip for game {game_number}")
@@ -374,6 +380,8 @@ class GameTipper:
                 )
             except Exception as e:
                 logger.warning(f"Failed to send batch notifications: {e}")
+
+        health_status.record_tips(self.pending_tip_records)
 
     def _is_debug_mode(self) -> bool:
         """Check if running in debug mode."""

@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import json
 import os
@@ -25,6 +25,10 @@ class HealthStatus:
         self.failed_runs: int = 0
         self.start_time: datetime = datetime.now()
         self.status: str = "starting"
+        self.paused: bool = False
+        self.run_requested: bool = False
+        self.next_run_at: Optional[datetime] = None
+        self.last_tips: List[Dict] = []
 
     def heartbeat(self) -> None:
         """Update the heartbeat timestamp."""
@@ -46,6 +50,42 @@ class HealthStatus:
         """Mark the bot as sleeping between cycles."""
         self.status = "sleeping"
         self.heartbeat()
+
+    def mark_paused(self) -> None:
+        """Mark the bot as paused by user."""
+        self.status = "paused"
+        self.paused = True
+        self.heartbeat()
+
+    def mark_resumed(self) -> None:
+        """Resume the bot after being paused."""
+        self.paused = False
+        self.status = "sleeping"
+        self.heartbeat()
+
+    def request_run(self) -> None:
+        """Request an immediate bot run (skips current sleep)."""
+        self.run_requested = True
+
+    def clear_run_request(self) -> None:
+        self.run_requested = False
+
+    def set_next_run(self, dt: Optional[datetime]) -> None:
+        self.next_run_at = dt
+
+    def record_tips(self, pending: list) -> None:
+        """Store tip results from the last run for UI display."""
+        self.last_tips = [
+            {
+                "home_team": home,
+                "away_team": away,
+                "tip": f"{tip[0]}:{tip[1]}",
+                "quotes": list(quotes) if quotes else [],
+                "schema": schema,
+                "game_time": game_time.isoformat() if hasattr(game_time, "isoformat") else str(game_time),
+            }
+            for game_time, home, away, quotes, tip, schema in pending
+        ]
 
     def record_successful_run(self) -> None:
         """Record a successful bot execution."""
@@ -72,6 +112,10 @@ class HealthStatus:
 
         return {
             "status": self.status,
+            "paused": self.paused,
+            "run_requested": self.run_requested,
+            "next_run_at": self.next_run_at.isoformat() if self.next_run_at else None,
+            "last_tips": self.last_tips,
             "healthy": is_healthy,
             "uptime_seconds": int(uptime.total_seconds()),
             "uptime_human": str(uptime),

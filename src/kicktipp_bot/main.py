@@ -166,6 +166,16 @@ def main() -> None:
     try:
         while True:
             try:
+                # Respect pause state; allow "run now" to break out of pause
+                if health_status.paused:
+                    health_status.heartbeat()
+                    if health_status.run_requested:
+                        health_status.clear_run_request()
+                        health_status.paused = False
+                    else:
+                        sleep(10)
+                        continue
+
                 logger.info("Starting tipping cycle")
 
                 # Reload configuration to apply changes without restart
@@ -222,15 +232,21 @@ def main() -> None:
 
             # Mark as sleeping and send periodic heartbeats during sleep
             health_status.mark_sleeping()
+            health_status.set_next_run(datetime.fromtimestamp(next_run))
             while (remaining := next_run - datetime.now().timestamp()) > 0:
                 # Send heartbeat every 10 seconds during sleep to keep health check happy
                 health_status.heartbeat()
+                if health_status.run_requested:
+                    health_status.clear_run_request()
+                    logger.info("Sofortiger Lauf via UI angefordert")
+                    break
                 sleep(min(10, remaining))
                 current_mtime = _get_config_mtime()
                 if current_mtime != last_config_mtime:
                     logger.info("Config updated, restarting cycle")
                     last_config_mtime = current_mtime
                     break
+            health_status.set_next_run(None)
 
     except KeyboardInterrupt:
         logger.info("Bot stopped by user")
