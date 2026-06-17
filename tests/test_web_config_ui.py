@@ -98,6 +98,7 @@ def test_test_login_auth_failure(monkeypatch):
 def test_test_pushover_handles_request_error(monkeypatch):
     monkeypatch.setattr(web_config_ui.Config, "PUSHOVER_USER_KEY", "user")
     monkeypatch.setattr(web_config_ui.Config, "PUSHOVER_API_TOKEN", "token")
+    monkeypatch.setattr(web_config_ui.Config, "reload_from_env", classmethod(lambda cls: None))
 
     def fake_post(*_args, **_kwargs):
         raise requests.RequestException("fail")

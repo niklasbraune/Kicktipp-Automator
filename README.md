@@ -1,78 +1,119 @@
 # kicktipp-bot
 
-Der Bot setzt automatisch Tipps bei Kicktipp auf Basis der Quoten von Buchmachern. Er laeuft headless mit Selenium, loggt sich ein und traegt die Tipps regelmaessig ein.
+Setzt automatisch Tipps bei [Kicktipp](https://www.kicktipp.de) auf Basis der Quoten von Buchmachern. Der Bot läuft headless mit Selenium, loggt sich automatisch ein und trägt Tipps regelmäßig ein.
 
-If you are enjoying this project, consider [buying me a coffee](https://buymeacoffee.com/antonengelhardt) :)
+## Schnellstart
 
-## Run (Docker)
-
-Install Docker and run the following commands.
+### Docker Compose (empfohlen)
 
 ```bash
-# Get Image
+# 1. docker-compose.yaml herunterladen oder aus dem Repo übernehmen
+# 2. Leere config.json anlegen
+echo '{}' > config.json
+
+# 3. Image laden und starten
+docker compose up -d
+
+# 4. Config UI öffnen
+open http://localhost:8000
+```
+
+### Docker
+
+```bash
 docker pull ghcr.io/niklasbraune/kicktipp-bot:latest
 
-# Run Container and mount your config.json
-docker run \
--it \
---name kicktipp-bot \
---platform linux/amd64 \
- -v "$(pwd)/config.json:/app/config.json" \
-ghcr.io/niklasbraune/kicktipp-bot:latest
+docker run -d \
+  --name kicktipp-bot \
+  --platform linux/amd64 \
+  -p 8000:8000 \
+  -p 8080:8080 \
+  --shm-size=2g \
+  -v "$(pwd)/config.json:/app/config.json" \
+  ghcr.io/niklasbraune/kicktipp-bot:latest \
+  python run.py --headless --config-ui
 ```
 
-Config UI (Web) im Container starten:
-
-```bash
-docker run \
--it \
---name kicktipp-bot-config-ui \
---platform linux/amd64 \
--p 8000:8000 \
- -v "$(pwd)/config.json:/app/config.json" \
-ghcr.io/niklasbraune/kicktipp-bot:latest --config-ui
-```
-
-Das Image wird automatisch von GitHub Actions gebaut und bei jedem Push auf `main` nach [GitHub Container Registry](https://ghcr.io) gepusht (siehe `.github/workflows/docker-build.yml`).
-
-or deploy with Kubernetes.
-
-## Environment Variables
-
-| Variable                       | Description                                                          | Example                                                           | Required |
-| ------------------------------ | -------------------------------------------------------------------- | ----------------------------------------------------------------- | -------- |
-| `KICKTIPP_EMAIL`               | Your Kicktipp email                                                  | `email@example.com`                                               | Yes      |
-| `KICKTIPP_PASSWORD`            | Your Kicktipp password                                               | `password`                                                        | Yes      |
-| `KICKTIPP_NAME_OF_COMPETITION` | The name of the competition you want to tip for                      | `mycoolfriendgroup`                                               | Yes      |
-| `KICKTIPP_HOURS_UNTIL_GAME`    | The script will tip games which start in the next x hours            | `24`                                                              | No       |
-| `KICKTIPP_RUN_EVERY_X_MINUTES` | The script will run every x minutes                                  | `60`                                                              | No       |
-| `OVERWRITE_TIPS`               | If set to `true`, tips for already tipped games will be overwritten. | `false`                                                           | No       |
-| `DRY_RUN`                      | If set to `true`, no tips are written or sent.                       | `false`                                                           | No       |
-| `SUBMIT_BLOCKER`               | If set to `true`, tips are entered but not submitted.                | `false`                                                           | No       |
-| `TIP_SCHEMA`                   | Tip calculation schema (incl. optimized).                            | `balanced`                                                        | No       |
-| `PUSHOVER_USER_KEY`            | Pushover user key                                                    | `uQiRzpo4DXghDmr9QzzfQu27cmVRsG`                                  | No       |
-| `PUSHOVER_API_TOKEN`           | Pushover API token                                                   | `a1b2c3d4e5f6g7h8i9j0`                                             | No       |
-| `PUSHOVER_DEVICE`              | Optional Pushover device                                             | `iphone`                                                          | No       |
-| `PUSHOVER_PRIORITY`            | Optional Pushover priority                                           | `0`                                                               | No       |
-| `PUSHOVER_SOUND`               | Optional Pushover sound                                              | `pushover`                                                        | No       |
-| `TZ`                           | The timezone for the container.                                      | `Europe/Berlin`                                                   | No       |
-| `CONFIG_UI_PORT`               | Port for the config web UI.                                          | `8000`                                                            | No       |
-| `ENV_FILE_PATH`                | Path to the .env file used by the UI.                                | `.env`                                                            | No       |
-
-## Sentry
-
-## Notifications
-
-If you want to receive a notification when the script tips for a match, you can use the Pushover integration.
-
-### Pushover
-
-Set the ENV variables `PUSHOVER_USER_KEY` and `PUSHOVER_API_TOKEN`. Optional: `PUSHOVER_DEVICE`, `PUSHOVER_PRIORITY`, `PUSHOVER_SOUND`.
+Das Image wird bei jedem Push auf `main` automatisch via GitHub Actions gebaut und nach [GitHub Container Registry](https://ghcr.io) gepusht.
 
 ## Config UI
 
-Open http://localhost:8000 to edit .env values and test the tip calculation with custom quotes.
+Nach dem Start erreichbar unter **http://\<host\>:8000**
 
-## Related projects
+| Bereich | Beschreibung |
+| --- | --- |
+| **Zugangsdaten** | Kicktipp E‑Mail, Passwort, Gruppenname |
+| **Zeitsteuerung** | Intervall und Vorlaufzeit bis Spielbeginn |
+| **Verhalten & Schema** | Tippstrategie, Dry‑Run, Submit‑Blocker |
+| **Benachrichtigungen** | Pushover-Konfiguration |
 
-- [kicktipp-bot-serverless](https://github.com/tbrodbeck/kicktipp-bot-serverless) (written by [tbrodbeck](https://github.com/tbrodbeck)) uses Playwright instead of Selenium and runs as a one time job, so that it can be scheduled by other tools like Cron
+Steuerelemente in der Topbar:
+
+| Element | Funktion |
+| --- | --- |
+| Status-Pill | Zeigt aktuellen Zustand: Läuft / Wartet / Pausiert / Fehler |
+| **Pausieren / Fortsetzen** | Bot anhalten und wieder starten, ohne Container-Neustart |
+| **Jetzt ausführen** | Sofortlauf – bricht aktuellen Schlaf-Zyklus ab |
+| Countdown | Zeigt an, wann der nächste Lauf geplant ist |
+| **Letzte Tipps** | Tabelle mit Ergebnissen des letzten Laufs |
+| Dark/Light-Toggle | Manueller Theme-Wechsel (☀ / ☽) |
+
+## Umgebungsvariablen
+
+| Variable | Beschreibung | Beispiel | Pflicht |
+| --- | --- | --- | --- |
+| `KICKTIPP_EMAIL` | Login-E-Mail | `email@example.com` | ✅ |
+| `KICKTIPP_PASSWORD` | Passwort | `geheim` | ✅ |
+| `KICKTIPP_NAME_OF_COMPETITION` | Gruppenname der Tipp-Runde | `meinefussballtruppe` | ✅ |
+| `KICKTIPP_HOURS_UNTIL_GAME` | Tippt Spiele, die in X Stunden starten | `24` | – |
+| `KICKTIPP_RUN_EVERY_X_MINUTES` | Intervall zwischen Bot-Läufen (Minuten) | `60` | – |
+| `OVERWRITE_TIPS` | Bereits gesetzte Tipps überschreiben | `false` | – |
+| `DRY_RUN` | Kein Absenden von Tipps oder Benachrichtigungen | `false` | – |
+| `SUBMIT_BLOCKER` | Tipps eintragen, aber nicht absenden | `false` | – |
+| `TIP_SCHEMA` | Tipp-Schema (siehe unten) | `balanced` | – |
+| `TZ` | Zeitzone des Containers | `Europe/Berlin` | – |
+| `PUSHOVER_USER_KEY` | Pushover User Key | – | – |
+| `PUSHOVER_API_TOKEN` | Pushover API Token | – | – |
+| `PUSHOVER_DEVICE` | Pushover Zielgerät (optional) | `iphone` | – |
+| `PUSHOVER_PRIORITY` | Pushover Priorität (optional) | `0` | – |
+| `PUSHOVER_SOUND` | Pushover Sound (optional) | `pushover` | – |
+
+Alle Werte können alternativ über die Config UI gesetzt und gespeichert werden.
+
+## Tipp-Schemas
+
+| Schema | Beschreibung |
+| --- | --- |
+| `balanced` | Ausgewogenes Schema (Standard) |
+| `conservative` | Defensiv, niedrige Ergebnisse |
+| `drawish` | Favorisiert Unentschieden |
+| `aggressive` | Torreich, mehr Zufallskomponente |
+| `optimized` | Datenbasiert – kalibriert auf historische 2. Bundesliga-Daten |
+| `worldcup2026` | **Poisson-Modell**, kalibriert auf WM 2018 + 2022 (~2,65 Tore/Spiel, kein Heimvorteil) |
+
+Das `worldcup2026`-Schema berechnet das wahrscheinlichste Ergebnis auf Basis einer Poisson-Verteilung: Quoten → implizite Wahrscheinlichkeiten → erwartete Torraten → wahrscheinlichstes Ergebnis aus einem 6×6-Scoringtable.
+
+## Benachrichtigungen
+
+Sobald der Bot Tipps gesetzt hat, kann eine Push-Benachrichtigung via [Pushover](https://pushover.net) gesendet werden. `PUSHOVER_USER_KEY` und `PUSHOVER_API_TOKEN` sind dafür erforderlich. Die Funktion lässt sich direkt in der Config UI testen.
+
+## Kubernetes
+
+Beispiel-Manifeste für Kubernetes liegen im Ordner `k8s/`. Secrets und ConfigMap müssen vor dem Deployment angepasst werden.
+
+## Entwicklung
+
+```bash
+# Abhängigkeiten installieren
+pip install -r requirements.txt -r requirements-dev.txt
+
+# Tests ausführen (ohne Container-Tests)
+pytest tests/ -v -m "not e2e"
+
+# Bot lokal starten (mit Config UI)
+python run.py --config-ui
+```
+
+## Verwandte Projekte
+
+- [kicktipp-bot-serverless](https://github.com/tbrodbeck/kicktipp-bot-serverless) – Playwright statt Selenium, läuft als einmaliger Job (z. B. via Cron)
