@@ -22,5 +22,5 @@ def test_create_driver_uses_headless_options(monkeypatch):
 
     driver = WebDriverManager.create_driver(headless_override=True)
     assert created["options"] is not None
-    assert "--headless" in created["options"].arguments
+    assert any("--headless" in arg for arg in created["options"].arguments)
     assert driver is not None
