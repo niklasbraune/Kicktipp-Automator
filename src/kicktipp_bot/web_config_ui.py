@@ -850,12 +850,11 @@ def index():
                 </div>
             </section>
 
-            <form method="post" action="/save">
+            <form method="post" action="/save" style="display:flex;flex-direction:column;gap:16px;">
                 {sections_html}
                 <div class="actions" style="margin-top:8px;">
                     <button class="btn" type="submit">Speichern</button>
                     <button class="btn btn-outline" type="reset">Zurücksetzen</button>
-                    <button class="btn btn-outline" type="submit" formaction="/export-env">.env erstellen</button>
                 </div>
                 <div class="notice" style="margin-top:8px;">Änderungen werden beim nächsten Bot-Zyklus automatisch übernommen.</div>
             </form>
