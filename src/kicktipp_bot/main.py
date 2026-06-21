@@ -17,7 +17,7 @@ from .webdriver.webdriver_manager import WebDriverManager
 from .core.authentication import Authenticator, AuthenticationError
 from .core.game_tipper import GameTipper, GameTippingError
 from .core.notifications import NotificationManager
-from .health import health_status, health_monitor
+from .health import health_status
 
 
 def setup_logging(debug_mode: bool = False) -> None:
@@ -148,8 +148,6 @@ def main() -> None:
     if Config.DRY_RUN:
         logger.info("Dry-Run aktiv - es werden keine Tipps gespeichert oder versendet")
 
-    # Start health monitoring
-    health_monitor.start_health_server()
     health_status.heartbeat()
 
     health_status.mark_waiting("Warte auf Konfiguration")
@@ -212,8 +210,6 @@ def main() -> None:
 
                 logger.info("Tipping cycle completed successfully")
 
-                # Send heartbeat notification if configured
-                health_monitor.send_heartbeat_notification()
 
             except KeyboardInterrupt:
                 logger.info("Bot stopped by user")
@@ -251,8 +247,6 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("Bot stopped by user")
     finally:
-        # Stop health monitoring
-        health_monitor.stop_health_server()
         logger.info("Bot shutdown complete")
 
 

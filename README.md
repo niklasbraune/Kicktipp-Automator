@@ -27,7 +27,6 @@ docker run -d \
   --name kicktipp-bot \
   --platform linux/amd64 \
   -p 8000:8000 \
-  -p 8080:8080 \
   --shm-size=2g \
   -v "$(pwd)/config.json:/app/config.json" \
   ghcr.io/niklasbraune/kicktipp-bot:latest \
