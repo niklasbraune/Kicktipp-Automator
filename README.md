@@ -96,10 +96,6 @@ Das `worldcup2026`-Schema berechnet das wahrscheinlichste Ergebnis auf Basis ein
 
 Sobald der Bot Tipps gesetzt hat, kann eine Push-Benachrichtigung via [Pushover](https://pushover.net) gesendet werden. `PUSHOVER_USER_KEY` und `PUSHOVER_API_TOKEN` sind dafür erforderlich. Die Funktion lässt sich direkt in der Config UI testen.
 
-## Kubernetes
-
-Beispiel-Manifeste für Kubernetes liegen im Ordner `k8s/`. Secrets und ConfigMap müssen vor dem Deployment angepasst werden.
-
 ## Entwicklung
 
 ```bash
@@ -115,4 +111,5 @@ python run.py --config-ui
 
 ## Verwandte Projekte
 
+- [antonengelhardt/kicktipp-bot](https://github.com/antonengelhardt/kicktipp-bot) – Ursprüngliches Projekt, auf dem dieser Fork basiert
 - [kicktipp-bot-serverless](https://github.com/tbrodbeck/kicktipp-bot-serverless) – Playwright statt Selenium, läuft als einmaliger Job (z. B. via Cron)
