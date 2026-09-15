@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
-
   workflow_dispatch:
 
 jobs:
@@ -18,38 +15,45 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Login to Forgejo Container Registry
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: |
-          echo "${{ secrets.REGISTRY_TOKEN }}" | podman login \
+          echo "$REGISTRY_TOKEN" | podman login \
             --username "${{ github.actor }}" \
             --password-stdin \
             git.niklasbraune.net
+
+      - name: Detect Dockerfile
+        run: |
+          if [ -f "docker/Dockerfile" ]; then
+            echo "Dockerfile found in docker/"
+            echo "DOCKERFILE=docker/Dockerfile" >> "$GITHUB_ENV"
+            echo "BUILD_CONTEXT=." >> "$GITHUB_ENV"
+          elif [ -f "Dockerfile" ]; then
+            echo "Dockerfile found in repository root"
+            echo "DOCKERFILE=Dockerfile" >> "$GITHUB_ENV"
+            echo "BUILD_CONTEXT=." >> "$GITHUB_ENV"
+          else
+            echo "ERROR: No Dockerfile found."
+            exit 1
+          fi
 
       - name: Build image
         env:
           IMAGE: git.niklasbraune.net/${{ github.repository_owner }}/${{ github.event.repository.name }}
         run: |
+          echo "Building $IMAGE:latest"
+          echo "Dockerfile: $DOCKERFILE"
+          echo "Build context: $BUILD_CONTEXT"
+
           podman build \
+            --file "$DOCKERFILE" \
             --tag "$IMAGE:latest" \
-            .
+            "$BUILD_CONTEXT"
 
-      - name: Push latest
+      - name: Push image
         env:
           IMAGE: git.niklasbraune.net/${{ github.repository_owner }}/${{ github.event.repository.name }}
         run: |
+          echo "Pushing $IMAGE:latest"
           podman push "$IMAGE:latest"
-
-      - name: Push version tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          IMAGE: git.niklasbraune.net/${{ github.repository_owner }}/${{ github.event.repository.name }}
-          VERSION: ${{ github.ref_name }}
-        run: |
-          VERSION="${VERSION#v}"
-
-          podman tag \
-            "$IMAGE:latest" \
-            "$IMAGE:$VERSION"
-
-          podman push \
-            "$IMAGE:$VERSION"
-            
