@@ -24,3 +24,5 @@ __pycache__/
 
 # Cached API data (build artifacts, not source)
 .cache/
+
+gitpush.bat
