@@ -1,0 +1,55 @@
+name: Build Container
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: linux-amd64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Login to Forgejo Container Registry
+        run: |
+          echo "${{ secrets.REGISTRY_TOKEN }}" | podman login \
+            --username "${{ github.actor }}" \
+            --password-stdin \
+            git.niklasbraune.net
+
+      - name: Build image
+        env:
+          IMAGE: git.niklasbraune.net/${{ github.repository_owner }}/${{ github.event.repository.name }}
+        run: |
+          podman build \
+            --tag "$IMAGE:latest" \
+            .
+
+      - name: Push latest
+        env:
+          IMAGE: git.niklasbraune.net/${{ github.repository_owner }}/${{ github.event.repository.name }}
+        run: |
+          podman push "$IMAGE:latest"
+
+      - name: Push version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE: git.niklasbraune.net/${{ github.repository_owner }}/${{ github.event.repository.name }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          VERSION="${VERSION#v}"
+
+          podman tag \
+            "$IMAGE:latest" \
+            "$IMAGE:$VERSION"
+
+          podman push \
+            "$IMAGE:$VERSION"
+            
