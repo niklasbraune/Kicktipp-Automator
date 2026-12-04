@@ -98,6 +98,21 @@ Sobald der Bot Tipps gesetzt hat, kann eine Push-Benachrichtigung via [Pushover]
 
 ## Entwicklung
 
+### Login und Sicherheitsprüfung
+
+Die Kicktipp-Loginseite verwendet Cloudflare Turnstile. Der Bot wartet vor dem
+Absenden des Loginformulars bis zu 30 Sekunden auf den erfolgreichen Abschluss
+der automatischen Sicherheitsprüfung. Ohne Bestätigung wird das Formular nicht
+abgesendet; der Login-Test zeigt die Ursache an und schreibt sie ins Log.
+
+Falls Kicktipp eine manuelle Bestätigung verlangt oder automatisierte Zugriffe
+blockiert, ist ein unbeaufsichtigter Headless-Login nicht möglich. Die Prüfung
+wird nicht umgangen. Prüfe in diesem Fall die Anmeldung direkt bei Kicktipp in
+einem normalen Browser; eine dort erfolgreiche Anmeldung bestätigt allerdings
+nicht, dass die Prüfung auch im Bot-Browser erfolgreich sein wird.
+
+### Lokal ausführen
+
 ```bash
 # Abhängigkeiten installieren
 pip install -r requirements.txt -r requirements-dev.txt

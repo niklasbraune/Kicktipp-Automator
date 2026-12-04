@@ -3,7 +3,12 @@
 import logging
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
-from selenium.common.exceptions import WebDriverException
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.common.exceptions import (
+    StaleElementReferenceException,
+    TimeoutException,
+    WebDriverException,
+)
 
 from ..config import Config
 from ..utils.selenium_utils import SeleniumUtils
@@ -40,6 +45,8 @@ class Authenticator:
 
             # Enter credentials
             self._enter_credentials()
+
+            self._wait_for_security_check()
 
             # Submit login form
             self._submit_login()
@@ -80,6 +87,33 @@ class Authenticator:
             raise AuthenticationError("Failed to enter password")
 
         logger.debug("Credentials entered successfully")
+
+    def _wait_for_security_check(self) -> None:
+        """Wait for Kicktipp's automatic security check without bypassing it."""
+        if not self.driver.find_elements(By.CSS_SELECTOR, ".cf-turnstile"):
+            return
+
+        logger.info("Waiting for Kicktipp security check...")
+        try:
+            WebDriverWait(
+                self.driver,
+                30,
+                ignored_exceptions=(StaleElementReferenceException,),
+            ).until(
+                lambda driver: any(
+                    widget.get_attribute("success") == "true"
+                    for widget in driver.find_elements(By.CSS_SELECTOR, ".cf-turnstile")
+                )
+            )
+        except TimeoutException as e:
+            raise AuthenticationError(
+                "Kicktipp-Sicherheitsprüfung (Cloudflare Turnstile) wurde nicht "
+                "innerhalb von 30 Sekunden abgeschlossen. Möglicherweise ist "
+                "eine manuelle Bestätigung erforderlich; diese kann der "
+                "Headless-Bot nicht durchführen."
+            ) from e
+
+        logger.info("Kicktipp security check completed")
 
     def _submit_login(self) -> None:
         """Submit the login form."""

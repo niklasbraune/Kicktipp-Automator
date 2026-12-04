@@ -1020,6 +1020,7 @@ def test_login():
             driver.quit()
 
     except AuthenticationError as e:
+        app.logger.error("Login test failed: %s", e)
         return jsonify({"error": f"Login fehlgeschlagen: {e}"}), 401
     except Exception as e:
         return jsonify({"error": f"Unerwarteter Fehler: {e}"}), 500

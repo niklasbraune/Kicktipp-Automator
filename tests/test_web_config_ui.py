@@ -75,7 +75,7 @@ def test_test_login_missing_config(monkeypatch):
     assert response.status_code == 400
 
 
-def test_test_login_auth_failure(monkeypatch):
+def test_test_login_auth_failure(monkeypatch, caplog):
     monkeypatch.setattr(web_config_ui.Config, "validate_required_config", lambda: True)
 
     class DummyDriver:
@@ -93,6 +93,8 @@ def test_test_login_auth_failure(monkeypatch):
     response = client.post("/test-login")
 
     assert response.status_code == 401
+    assert response.get_json()["error"] == "Login fehlgeschlagen: bad creds"
+    assert "Login test failed: bad creds" in caplog.text
 
 
 def test_test_pushover_handles_request_error(monkeypatch):
