@@ -13,6 +13,7 @@ RUN pip install --upgrade pip
 COPY requirements.txt requirements.txt
 COPY src/ src/
 COPY run.py run.py
+COPY browser-extension/ browser-extension/
 
 # Install the Python requirements
 RUN pip install -r requirements.txt

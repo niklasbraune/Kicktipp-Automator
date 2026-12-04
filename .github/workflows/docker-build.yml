@@ -26,6 +26,13 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v -m "not e2e"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test desktop extension protocol
+        run: node --test tests/desktop_extension.test.js
+
   browser-test:
     needs: test
     runs-on: ubuntu-latest
@@ -60,6 +67,12 @@ jobs:
           KICKTIPP_TEST_NOVNC_URL: http://localhost:7900
           KICKTIPP_TEST_BROWSER_CONTAINER: ${{ job.services.browser.id }}
         run: pytest tests/test_e2e_container.py -v -k "interactive_browser or novnc"
+
+      - name: Test real desktop extension with controlled tipping forms
+        env:
+          KICKTIPP_TEST_BROWSER_URL: http://localhost:4444
+          KICKTIPP_TEST_BROWSER_CONTAINER: ${{ job.services.browser.id }}
+        run: pytest tests/test_desktop_extension_browser.py -v
 
   build-and-push:
     needs: [test, browser-test]

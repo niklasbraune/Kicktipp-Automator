@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Kicktipp Desktop Automator",
+  "version": "1.0.0",
+  "description": "Uses your existing Kicktipp login to execute jobs from your own bot.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://www.kicktipp.de/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_popup": "popup.html"},
+  "content_scripts": [{
+    "matches": ["https://www.kicktipp.de/*"],
+    "js": ["common.js", "content.js"],
+    "run_at": "document_idle"
+  }]
+}

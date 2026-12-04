@@ -20,14 +20,16 @@ class NotificationManager:
             Config.PUSHOVER_API_TOKEN
         ])
 
-    def send_login_required_notification(self, message: str) -> None:
+    def send_login_required_notification(
+        self, message: str, title: str = "Kicktipp Bot: Anmeldung erforderlich"
+    ) -> None:
         """Notify once when unattended tipping needs a manual login."""
         if Config.DRY_RUN or not (Config.PUSHOVER_USER_KEY and Config.PUSHOVER_API_TOKEN):
             return
         payload = {
             "token": Config.PUSHOVER_API_TOKEN,
             "user": Config.PUSHOVER_USER_KEY,
-            "title": "Kicktipp Bot: Anmeldung erforderlich",
+            "title": title,
             "message": message,
         }
         if Config.PUSHOVER_DEVICE:

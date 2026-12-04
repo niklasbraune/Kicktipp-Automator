@@ -1,12 +1,15 @@
 """Web UI for configuring .env values and testing tip calculation."""
 
 import os
+import io
+import zipfile
+from pathlib import Path
 from datetime import datetime
 from typing import Dict, List
 from urllib.parse import urlsplit
 
 import requests
-from flask import Flask, request, redirect, url_for, jsonify
+from flask import Flask, request, redirect, url_for, jsonify, send_file
 
 from .models.game import Game
 from .core.authentication import Authenticator, AuthenticationError, LoginRequiredError
@@ -14,10 +17,13 @@ from .core.notifications import NotificationManager
 from .webdriver.webdriver_manager import WebDriverManager, BrowserBusyError
 from .config import Config
 from .health import health_status
+from .desktop import desktop_api
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+app.register_blueprint(desktop_api)
 
-UI_VERSION = "1.4.0"
+UI_VERSION = "1.5.0"
 
 CONFIG_FILE_PATH = os.getenv("CONFIG_FILE_PATH", "config.json")
 CONFIG_UI_PORT = int(os.getenv("CONFIG_UI_PORT", "8000"))
@@ -45,7 +51,9 @@ REQUIRED_KEYS = {"KICKTIPP_EMAIL", "KICKTIPP_PASSWORD", "KICKTIPP_NAME_OF_COMPET
 
 
 def _required_keys() -> set[str]:
-    return {"KICKTIPP_NAME_OF_COMPETITION"} if Config.BROWSER_URL else REQUIRED_KEYS
+    return {"KICKTIPP_NAME_OF_COMPETITION"} if (
+        Config.EXECUTION_MODE == "desktop" or Config.BROWSER_URL
+    ) else REQUIRED_KEYS
 
 
 @app.before_request
@@ -251,6 +259,9 @@ def _render_section(
     missing_required: set,
     default_open: bool = True,
 ) -> str:
+    if section_id == "zugangsdaten" and Config.EXECUTION_MODE == "desktop":
+        keys = [key for key in keys if key not in {"KICKTIPP_EMAIL", "KICKTIPP_PASSWORD"}]
+        subtitle = "Tippgruppe für deine vorhandene Desktop-Browser-Anmeldung."
     fields_html = "".join(_render_field(k, values, missing_required) for k in keys)
 
     extra = ""
@@ -272,6 +283,16 @@ def _render_section(
                 '<p class="notice">Im Browser direkt bei Kicktipp anmelden, dann hier die Anmeldung '
                 'bestätigen. E-Mail und Passwort müssen nicht im Bot gespeichert werden. '
                 'Browser-Zugang über Port 7900 nur im LAN/VPN oder per SSH-Tunnel verwenden.</p>'
+            )
+        if Config.EXECUTION_MODE == "desktop":
+            extra = (
+                '<div class="actions"><a class="btn btn-outline" href="/desktop-extension.zip">'
+                'Desktop-Erweiterung herunterladen</a></div>'
+                '<p class="notice">Chrome/Brave: ZIP entpacken, unter chrome://extensions den '
+                'Entwicklermodus aktivieren und den entpackten Ordner laden. Im Erweiterungs-Popup '
+                'diese Bot-Adresse und deinen Desktop-Token aus Dockge eintragen. Die bestehende '
+                'Kicktipp-Anmeldung wird in einem eigenen Tab verwendet. Bei Fehlern dort manuell '
+                'prüfen und im Popup fortsetzen. Rechner und Browser müssen eingeschaltet bleiben.</p>'
             )
 
     collapsed_class = "" if default_open else " collapsed"
@@ -600,16 +621,24 @@ SCRIPT = """
             var status = String(data.status || '').toLowerCase();
             var paused = data.paused === true;
             var loginRequired = data.login_required === true;
+            var desktopAttention = data.desktop_attention === true;
+            var desktopMode = data.execution_mode === 'desktop';
             var loginAlert = document.getElementById('manual-login-alert');
             if (loginAlert) {
-                loginAlert.style.display = loginRequired ? 'block' : 'none';
+                loginAlert.style.display = (loginRequired || desktopAttention) ? 'block' : 'none';
                 loginAlert.textContent = data.last_error || '';
             }
 
-            if (loginRequired) {
+            if (desktopAttention) {
+                setStatus('Desktop: Aktion erforderlich', 'status-warn');
+            } else if (loginRequired) {
                 setStatus('Anmeldung erforderlich', 'status-warn');
             } else if (paused || status === 'paused') {
                 setStatus('Pausiert', 'status-paused');
+            } else if (desktopMode && !data.desktop_connected) {
+                setStatus('Desktop offline', 'status-warn');
+            } else if (status === 'desktop_waiting') {
+                setStatus('Wartet auf Desktop', 'status-warn');
             } else if (['healthy', 'ready', 'sleeping'].includes(status)) {
                 setStatus('Läuft', 'status-success');
             } else if (status === 'waiting') {
@@ -635,6 +664,10 @@ SCRIPT = """
             }
 
             updateTipsTable(data.last_tips || []);
+            if (desktopMode && data.last_tips_draft) {
+                var count = document.getElementById('tips-count');
+                if (count) count.textContent += ' — nur Entwurf, nicht abgesendet';
+            }
         } catch (err) {
             setStatus('Gestoppt', 'status-danger');
         }
@@ -679,8 +712,14 @@ SCRIPT = """
             _nextRunAt = null;
             if (countdownEl) countdownEl.textContent = '';
             try {
-                await fetch('/api/run', { method: 'POST' });
+                var response = await fetch('/api/run', { method: 'POST' });
+                if (!response.ok) {
+                    var data = await response.json();
+                    throw new Error(data.error || 'Lauf konnte nicht gestartet werden.');
+                }
                 await refreshStatus();
+            } catch (error) {
+                window.alert(error.message);
             } finally {
                 setTimeout(function() {
                     runNowBtn.disabled = false;
@@ -695,6 +734,12 @@ SCRIPT = """
     var tipsTbody = document.getElementById('tips-tbody');
     var tipsCount = document.getElementById('tips-count');
 
+    function escapeHtml(value) {
+        return String(value || '').replace(/[&<>"']/g, function(character) {
+            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character];
+        });
+    }
+
     function updateTipsTable(tips) {
         if (!tipsCard || !tipsTbody) return;
         if (!tips || tips.length === 0) {
@@ -708,7 +753,7 @@ SCRIPT = """
             var dt = t.game_time ? new Date(t.game_time).toLocaleString('de-DE', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '';
             var q = Array.isArray(t.quotes) ? t.quotes.join(' / ') : (t.quotes || '');
             return '<tr>' +
-                '<td>' + (t.home_team || '') + ' <span style="opacity:.45">vs</span> ' + (t.away_team || '') + '</td>' +
+                '<td>' + escapeHtml(t.home_team) + ' <span style="opacity:.45">vs</span> ' + escapeHtml(t.away_team) + '</td>' +
                 '<td><span class="tip-badge">' + (t.tip || '') + '</span></td>' +
                 '<td><span class="schema-tag">' + (t.schema || '') + '</span></td>' +
                 '<td style="color:var(--muted);font-size:13px">' + q + '</td>' +
@@ -1077,6 +1122,8 @@ def test():
 
 @app.post("/test-login")
 def test_login():
+    if Config.EXECUTION_MODE == "desktop":
+        return jsonify({"error": "Bitte im normalen Browser anmelden und das Erweiterungs-Popup verwenden"}), 409
     try:
         Config.reload_from_env()
         if not Config.validate_required_config():
@@ -1109,7 +1156,7 @@ def test_login():
 
 @app.post("/api/browser/confirm")
 def confirm_browser_login():
-    if not Config.BROWSER_URL:
+    if Config.EXECUTION_MODE == "desktop" or not Config.BROWSER_URL:
         return jsonify({"error": "Kein interaktiver Browser konfiguriert"}), 400
     try:
         with WebDriverManager.browser_session(blocking=False) as driver:
@@ -1194,11 +1241,26 @@ def api_resume():
 @app.post("/api/run")
 def api_run():
     """Trigger an immediate bot run, breaking out of the current sleep cycle."""
+    if Config.EXECUTION_MODE == "desktop" and health_status.desktop_attention:
+        return jsonify({"error": "Bitte zuerst im Erweiterungs-Popup nach manueller Prüfung fortsetzen"}), 409
     if health_status.paused:
         health_status.paused = False
     health_status.request_run()
     return jsonify({"status": "run_requested"})
 
+
+@app.get("/desktop-extension.zip")
+def download_desktop_extension():
+    source = Path(__file__).resolve().parents[2] / "browser-extension"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in ("manifest.json", "common.js", "content.js", "background.js", "popup.html", "popup.js"):
+            archive.write(source / name, "browser-extension/" + name)
+    buffer.seek(0)
+    return send_file(
+        buffer, mimetype="application/zip", as_attachment=True,
+        download_name="kicktipp-desktop-extension.zip",
+    )
 
 def run_config_ui() -> None:
     _ensure_config_file(CONFIG_FILE_PATH)

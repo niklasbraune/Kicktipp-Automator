@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Kicktipp Desktop</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; width: 330px; padding: 14px; color: #222; }
+    label { display: block; margin-top: 10px; }
+    input { box-sizing: border-box; width: 100%; padding: 7px; margin-top: 4px; }
+    button { margin-top: 12px; padding: 8px; cursor: pointer; }
+    #status { white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 10px; }
+    .error { color: #b00020; }
+    small { display: block; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h2>Kicktipp Desktop</h2>
+  <form id="settings">
+    <label>Bot-Adresse <input id="server" type="url" placeholder="http://docker-host:8000/" required></label>
+    <label>Desktop-Token <input id="token" type="password" minlength="32" maxlength="128" required autocomplete="off"></label>
+    <button id="save" type="submit">Verbinden</button>
+  </form>
+  <button id="poll" type="button">Status pruefen</button>
+  <button id="retry" type="button">Nach manueller Pruefung fortsetzen</button>
+  <p id="status" role="status"></p>
+  <small>Nutze deine bestehende Kicktipp-Anmeldung in diesem Browserprofil.
+    Der Bot verwendet einen eigenen Tab. Rechner und Browser muessen laufen.
+    Sicherheitspruefungen werden nicht geloest.</small>
+  <script src="common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

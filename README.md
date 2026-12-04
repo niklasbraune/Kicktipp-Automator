@@ -1,10 +1,80 @@
 # kicktipp-bot
 
-Setzt automatisch Tipps bei [Kicktipp](https://www.kicktipp.de) auf Basis der Quoten von Buchmachern. Im empfohlenen Docker-Betrieb meldest du dich einmal im sichtbaren Browser an; der Bot verwendet anschließend dieselbe Sitzung für seine regelmäßigen Läufe.
+Setzt automatisch Tipps bei [Kicktipp](https://www.kicktipp.de) auf Basis der Quoten von Buchmachern. Der Desktop-Modus verwendet deine vorhandene Anmeldung im normalen Chromium-/Brave-Browser. Alternativ bleibt der sichtbare Docker-Browser verfügbar.
 
 ## Schnellstart
 
-### Docker Compose (empfohlen)
+### Normalen Desktop-Browser verwenden (empfohlen bei Cloudflare-Problemen)
+
+Der Server plant die Läufe und berechnet die Tipps. Die Browser-Erweiterung
+liest Spiele und Quoten und speichert die Tipps in einem eigenen Tab deines
+bereits angemeldeten Browserprofils. Keine Cookies werden exportiert und
+kein Kicktipp-Passwort wird an den Server übertragen.
+
+1. Die bisherige Compose durch
+   [docker-compose.desktop.yaml](docker-compose.desktop.yaml) ersetzen.
+   `KICKTIPP_BROWSER_URL`, `depends_on: browser` und der Browser-Service sind
+   für diesen Modus nicht erforderlich. Vorhandene `config.json` behalten;
+   ein noch vorhandenes Browserprofil-Volume muss nicht gelöscht werden.
+2. Ein eigenes Token erzeugen, beispielsweise mit
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   Das Ergebnis als `KICKTIPP_DESKTOP_TOKEN` in Dockges Umgebungsvariablen
+   bzw. einer privaten lokalen `.env` hinterlegen. Nicht ins Repo aufnehmen.
+3. Images aktualisieren und den Desktop-Stack starten:
+
+   ```bash
+   docker compose -f docker-compose.desktop.yaml pull
+   docker compose -f docker-compose.desktop.yaml up -d --remove-orphans
+   ```
+
+   In Dockge heißt die ersetzte Datei normalerweise `compose.yaml`; dort
+   entsprechend über die Oberfläche neu bereitstellen.
+4. Unter `http://<docker-host>:8000` den Gruppennamen und die gewünschten
+   Bot-Einstellungen speichern. **Desktop-Erweiterung herunterladen** wählen,
+   ZIP entpacken und in deinem normalen Chromium-/Brave-Profil installieren:
+   `chrome://extensions` bzw. `brave://extensions`, Entwicklermodus aktivieren,
+   **Entpackte Erweiterung laden** und den entpackten Ordner auswählen.
+   Chrome ab Version 116; Firefox/Safari werden nicht unterstützt.
+5. Über das Erweiterungssymbol die Bot-Adresse, beispielsweise
+   `http://192.168.0.100:8000`, und dein Token eingeben, dann verbinden.
+   Den angefragten Zugriff auf deinen Bot erlauben. Bei Brave gegebenenfalls
+   ausdrücklich den Zugriff auf das lokale Netzwerk erlauben.
+6. Im selben Browserprofil bei Kicktipp angemeldet bleiben. **Jetzt ausführen**
+   in der Bot-UI oder **Status pruefen** in der Erweiterung verwenden.
+
+**Der Desktop-PC und dieser Browser müssen laufen und wach bleiben.**
+Die Erweiterung fragt ungefähr alle 30 Sekunden nach Aufträgen; der Server
+wartet höchstens zehn Minuten auf einen Auftrag. Ein Offline-Browser wird
+sichtbar angezeigt und führt nicht zu einer angeblich erfolgreichen Tippabgabe.
+Ein im Browser geschlossener Bot-Tab wird beim nächsten Auftrag neu angelegt.
+
+Cloudflare wird nicht umgangen. Deine normale Anmeldung verbessert die
+Ausgangslage, garantiert aber keine dauerhafte Sitzung oder das Ausbleiben
+neuer Prüfungen. Bei einer Prüfung, abgelaufenen Anmeldung oder unklaren
+Speicherung pausiert der Bot. Im **Bot-Tab** anmelden bzw. manuell prüfen,
+dann in der Erweiterung **Nach manueller Pruefung fortsetzen** wählen.
+Bei unklarer Speicherung zuerst die tatsächlich gespeicherten Tipps prüfen:
+Eine unterbrochene Abgabe wird nicht blind erneut abgesendet.
+
+**Dry-Run und Submit-Blocker** füllen nur Entwürfe, ohne Speicherung und ohne
+Tipp-Benachrichtigung. Ungespeicherte Eingaben werden beim nächsten Auftrag
+nicht verworfen. Entwürfe bewusst manuell speichern oder durch Neuladen
+verwerfen, anschließend über die Erweiterung fortsetzen.
+Bereits gesetzte Tipps (auch `0:0`) bleiben ohne `OVERWRITE_TIPS` erhalten;
+begonnene und außerhalb der Vorlaufzeit liegende Spiele werden übersprungen.
+Nach dem Absenden prüft die Erweiterung die Werte auf einer frisch geladenen
+Seite, bevor der Server einen Erfolg meldet.
+
+Das Token wird nur im lokalen Erweiterungsspeicher gespeichert und nur an die
+konfigurierte Bot-Adresse gesendet, nicht an Kicktipp oder im Download.
+Es erlaubt die Steuerung des Desktop-Bots und muss geheim bleiben. Für Zugriff
+außerhalb eines vertrauenswürdigen LAN/VPN HTTPS verwenden; die Config UI
+selbst hat weiterhin keine Anmeldung und darf nicht öffentlich erreichbar sein.
+Nach Änderungen an der Erweiterung ZIP erneut entpacken und sie auf der
+Erweiterungsseite neu laden. Ein Token-Wechsel erfordert auch ein Update in
+der Erweiterung und einen Container-Neustart.
+
+### Docker Compose mit separatem Browser (Alternative)
 
 ```bash
 # 1. docker-compose.yaml herunterladen oder aus dem Repo übernehmen
@@ -101,7 +171,7 @@ Nach dem Start erreichbar unter **http://\<host\>:8000**
 
 | Bereich | Beschreibung |
 | --- | --- |
-| **Zugangsdaten** | Gruppenname, Browser-/Login-Steuerung; E-Mail und Passwort für lokalen Headless-Modus |
+| **Zugangsdaten** | Gruppenname, Erweiterungsdownload bzw. Browser-/Login-Steuerung; E-Mail und Passwort für lokalen Headless-Modus |
 | **Zeitsteuerung** | Intervall und Vorlaufzeit bis Spielbeginn |
 | **Verhalten & Schema** | Tippstrategie, Dry‑Run, Submit‑Blocker |
 | **Benachrichtigungen** | Pushover-Konfiguration |
@@ -110,7 +180,7 @@ Steuerelemente in der Topbar:
 
 | Element | Funktion |
 | --- | --- |
-| Status-Pill | Zeigt aktuellen Zustand: Läuft / Wartet / Pausiert / Anmeldung erforderlich / Fehler |
+| Status-Pill | Zeigt aktuellen Zustand, einschließlich Desktop offline / Desktop prüfen |
 | **Pausieren / Fortsetzen** | Bot anhalten und wieder starten, ohne Container-Neustart |
 | **Jetzt ausführen** | Sofortlauf – bricht aktuellen Schlaf-Zyklus ab |
 | Countdown | Zeigt an, wann der nächste Lauf geplant ist |
@@ -121,9 +191,11 @@ Steuerelemente in der Topbar:
 
 | Variable | Beschreibung | Beispiel | Pflicht |
 | --- | --- | --- | --- |
-| `KICKTIPP_EMAIL` | Login-E-Mail (nur Headless-Modus erforderlich) | `email@example.com` | ohne Browser-Service |
-| `KICKTIPP_PASSWORD` | Passwort (nur Headless-Modus erforderlich) | `geheim` | ohne Browser-Service |
+| `KICKTIPP_EMAIL` | Login-E-Mail (nur Headless-Modus erforderlich) | `email@example.com` | nur Selenium ohne Browser-Service |
+| `KICKTIPP_PASSWORD` | Passwort (nur Headless-Modus erforderlich) | `geheim` | nur Selenium ohne Browser-Service |
 | `KICKTIPP_NAME_OF_COMPETITION` | Gruppenname der Tipp-Runde | `meinefussballtruppe` | ✅ |
+| `KICKTIPP_EXECUTION_MODE` | `desktop` für Erweiterung, sonst `selenium` (Standard) | `desktop` | im Desktop-Compose gesetzt |
+| `KICKTIPP_DESKTOP_TOKEN` | Eigenes geheimes Token, 32–128 Zeichen aus Buchstaben, Ziffern, `_` und `-` | – | im Desktop-Modus |
 | `KICKTIPP_BROWSER_URL` | Selenium-Adresse; aktiviert persistenten, interaktiven Browser | `http://browser:4444` | im Compose gesetzt |
 | `BROWSER_VNC_PASSWORD` | Eigenes VNC-Passwort, genau 8 zufällige Zeichen | – | im Compose erforderlich |
 | `BROWSER_BIND_ADDRESS` | Host-Adresse für noVNC | `127.0.0.1` | – |
@@ -143,6 +215,7 @@ Steuerelemente in der Topbar:
 Die fachlichen Bot-Einstellungen können alternativ über die Config UI gesetzt
 und gespeichert werden. Browser-Adresse, VNC-Passwort und Bind-Adresse sind
 Infrastruktureinstellungen und werden nur über die Umgebung/Compose gesetzt.
+Das gilt auch für Ausführungsmodus und Desktop-Token.
 
 ## Tipp-Schemas
 
@@ -185,6 +258,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 
 # Tests ausführen (ohne Container-Tests)
 pytest tests/ -v -m "not e2e"
+node --test tests/desktop_extension.test.js
 
 # Bot lokal starten (mit Config UI)
 python run.py --config-ui
@@ -201,6 +275,16 @@ den Container-Neustarttest. Ausführung:
 
 ```bash
 pytest tests/test_e2e_container.py -v -k "interactive_browser or novnc"
+```
+
+Die Desktop-Tests laden zusätzlich die echte Erweiterung in Chromium und
+prüfen die gemeinsame Anmeldung, verzögert geladene Quoten, normale Speicherung,
+Dry-Run, Submit-Blocker, den Schutz manueller Entwürfe und abgelehnte Speicherungen.
+Die Testkopie verweist ausschließlich auf eine lokale Fixture statt auf Kicktipp.
+Benötigt `KICKTIPP_TEST_BROWSER_URL` und `KICKTIPP_TEST_BROWSER_CONTAINER`:
+
+```bash
+pytest tests/test_desktop_extension_browser.py -v
 ```
 
 ## Verwandte Projekte

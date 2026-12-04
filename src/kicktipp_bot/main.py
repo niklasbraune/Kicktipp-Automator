@@ -19,6 +19,7 @@ from .core.authentication import Authenticator, AuthenticationError, LoginRequir
 from .core.game_tipper import GameTipper, GameTippingError
 from .core.notifications import NotificationManager
 from .health import health_status, health_monitor
+from .desktop import desktop_bridge, DesktopAttentionRequired, DesktopCancelled
 
 
 def setup_logging(debug_mode: bool = False) -> None:
@@ -162,7 +163,9 @@ def main() -> None:
     try:
         while True:
             try:
-                if health_status.login_required and not health_status.run_requested:
+                if (
+                    health_status.login_required or health_status.desktop_attention
+                ) and not health_status.run_requested:
                     health_status.heartbeat()
                     sleep(10)
                     continue
@@ -185,7 +188,12 @@ def main() -> None:
                 last_config_mtime = _get_config_mtime()
 
                 if not Config.validate_required_config():
-                    message = "Fehlender Pflichtwert: KICKTIPP_NAME_OF_COMPETITION" if Config.BROWSER_URL else (
+                    message = (
+                        "Desktop-Modus benötigt KICKTIPP_NAME_OF_COMPETITION und "
+                        "KICKTIPP_DESKTOP_TOKEN (32–128 URL-sichere Zeichen)"
+                    ) if Config.EXECUTION_MODE == "desktop" else (
+                        "Fehlender Pflichtwert: KICKTIPP_NAME_OF_COMPETITION"
+                    ) if Config.BROWSER_URL else (
                         "Fehlende Pflichtwerte: KICKTIPP_EMAIL, KICKTIPP_PASSWORD "
                         "und KICKTIPP_NAME_OF_COMPETITION"
                     )
@@ -210,11 +218,17 @@ def main() -> None:
                 health_status.heartbeat()
 
                 # Run the bot
-                run_bot()
+                if Config.EXECUTION_MODE == "desktop":
+                    desktop_bridge.wait(desktop_bridge.enqueue())
+                else:
+                    run_bot()
 
                 logger.info("Tipping cycle completed successfully")
 
 
+            except (DesktopAttentionRequired, DesktopCancelled) as e:
+                logger.info("Desktop-Bot wartet: %s", e)
+                continue
             except LoginRequiredError as e:
                 logger.warning("Bot wartet auf die manuelle Anmeldung: %s", e)
                 continue

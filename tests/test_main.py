@@ -59,3 +59,26 @@ def test_scheduler_does_not_retry_while_waiting_for_manual_login(monkeypatch):
     monitor.start_health_server.assert_called_once()
     monitor.stop_health_server.assert_called_once()
     shutdown.assert_called_once()
+
+
+def test_desktop_scheduler_uses_bridge_without_starting_selenium(monkeypatch):
+    health = HealthStatus()
+    monkeypatch.setattr(main, "health_status", health)
+    monkeypatch.setattr(main.sys, "argv", ["run.py"])
+    monkeypatch.setattr(main.signal, "signal", Mock())
+    monkeypatch.setattr(main.Config, "EXECUTION_MODE", "desktop")
+    monkeypatch.setattr(main.Config, "RUN_EVERY_X_MINUTES", 0)
+    monkeypatch.setattr(main.Config, "reload_from_env", Mock())
+    monkeypatch.setattr(main.Config, "validate_required_config", lambda: True)
+    monkeypatch.setattr(main, "health_monitor", Mock())
+    monkeypatch.setattr(main.WebDriverManager, "shutdown", Mock())
+    bridge = Mock()
+    monkeypatch.setattr(main, "desktop_bridge", bridge)
+    run = Mock()
+    monkeypatch.setattr(main, "run_bot", run)
+
+    main.main()
+
+    bridge.enqueue.assert_called_once()
+    bridge.wait.assert_called_once_with(bridge.enqueue.return_value)
+    run.assert_not_called()

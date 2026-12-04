@@ -10,6 +10,23 @@ from kicktipp_bot.health import HealthStatus
 from kicktipp_bot.webdriver.webdriver_manager import BrowserBusyError
 
 
+def test_desktop_ui_downloads_extension_without_requesting_login_password(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.json"
+    config_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(web_config_ui, "CONFIG_FILE_PATH", str(config_path))
+    monkeypatch.setattr(web_config_ui.Config, "EXECUTION_MODE", "desktop")
+    driver = Mock()
+    monkeypatch.setattr(web_config_ui.WebDriverManager, "create_driver", driver)
+    client = web_config_ui.app.test_client()
+    page = client.get("/").get_data(as_text=True)
+    assert 'href="/desktop-extension.zip"' in page
+    assert 'name="KICKTIPP_NAME_OF_COMPETITION"' in page
+    assert 'name="KICKTIPP_EMAIL"' not in page and 'name="KICKTIPP_PASSWORD"' not in page
+    assert 'id="browser-open-btn"' not in page and 'id="login-test-btn"' not in page
+    assert client.post("/test-login").status_code == 409
+    driver.assert_not_called()
+
+
 def test_save_updates_config(tmp_path, monkeypatch):
     config_path = tmp_path / "config.json"
     config_path.write_text("{}", encoding="utf-8")

@@ -28,8 +28,12 @@ class HealthStatus:
         self.paused: bool = False
         self.run_requested: bool = False
         self.login_required: bool = False
+        self.desktop_attention: bool = False
+        self.desktop_last_seen: Optional[datetime] = None
+        self.desktop_job: Optional[str] = None
         self.next_run_at: Optional[datetime] = None
         self.last_tips: List[Dict] = []
+        self.last_tips_draft: bool = False
 
     def heartbeat(self) -> None:
         """Update the heartbeat timestamp."""
@@ -126,12 +130,20 @@ class HealthStatus:
 
         # Determine if bot is healthy based on different criteria
         is_healthy = self._determine_health(now, uptime)
+        from .config import Config
 
         return {
             "status": self.status,
             "paused": self.paused,
             "run_requested": self.run_requested,
             "login_required": self.login_required,
+            "execution_mode": Config.EXECUTION_MODE,
+            "desktop_attention": self.desktop_attention,
+            "desktop_connected": bool(
+                self.desktop_last_seen and (now - self.desktop_last_seen) < timedelta(seconds=90)
+            ),
+            "desktop_job": self.desktop_job,
+            "last_tips_draft": self.last_tips_draft,
             "next_run_at": self.next_run_at.isoformat() if self.next_run_at else None,
             "last_tips": self.last_tips,
             "healthy": is_healthy,

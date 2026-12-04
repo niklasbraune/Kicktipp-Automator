@@ -1,6 +1,7 @@
 """Configuration module for Kicktipp Bot."""
 
 import os
+import re
 from datetime import timedelta
 from typing import Optional
 
@@ -17,6 +18,8 @@ class Config:
 
     # Infrastructure settings are fixed for the lifetime of the process.
     BROWSER_URL: Optional[str] = os.getenv("KICKTIPP_BROWSER_URL")
+    EXECUTION_MODE: str = os.getenv("KICKTIPP_EXECUTION_MODE", "selenium")
+    DESKTOP_TOKEN: Optional[str] = os.getenv("KICKTIPP_DESKTOP_TOKEN")
 
     # Required environment variables
     EMAIL: Optional[str] = os.getenv("KICKTIPP_EMAIL")
@@ -54,7 +57,14 @@ class Config:
     def validate_required_config(cls) -> bool:
         """Validate that all required configuration is present."""
         required_vars = [cls.NAME_OF_COMPETITION]
-        if not cls.BROWSER_URL:
+        if cls.EXECUTION_MODE == "desktop":
+            if not cls.DESKTOP_TOKEN or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", cls.DESKTOP_TOKEN):
+                return False
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", cls.NAME_OF_COMPETITION or ""):
+                return False
+        elif cls.EXECUTION_MODE != "selenium":
+            raise ValueError("KICKTIPP_EXECUTION_MODE muss 'selenium' oder 'desktop' sein")
+        elif not cls.BROWSER_URL:
             required_vars.extend([cls.EMAIL, cls.PASSWORD])
         return all(var is not None and str(var).strip() != "" for var in required_vars)
 

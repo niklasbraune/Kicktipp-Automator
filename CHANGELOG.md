@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+- Add an opt-in desktop-browser mode using a Chromium/Brave extension and the
+  user's existing login, without exporting cookies or storing a Kicktipp password.
+- Add authenticated leased jobs, server-calculated tips, fresh-page save verification,
+  interruption recovery without automatic duplicate submissions, and manual retry.
+- Provide extension download in the Config UI and a single-container desktop Compose.
+- Protect unsaved manual inputs and dry-run/blocked drafts; test the real extension
+  against controlled tipping forms in CI.
+
 ### Bug Fixes
 
 - Reuse a persistent, visible browser session in Docker instead of logging in
@@ -11,6 +21,7 @@ All notable changes to this project will be documented in this file.
 - Pause automatic runs and notify once when authentication expires; resume only
   after verifying the saved login.
 - Start the internal health server so login-waiting status remains accessible.
+- Include timezone data for reliable strict desktop kickoff parsing on Windows.
 
 ## [3.2.2] - 2025-12-08
 
