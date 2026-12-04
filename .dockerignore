@@ -4,7 +4,8 @@
 *.iml
 
 # Ignore the .env file in the root directory
-.env
+.env*
+.git/
 
 # Ignore Kubernetes secrets
 my-secrets.yaml

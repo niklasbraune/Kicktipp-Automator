@@ -27,6 +27,7 @@ class HealthStatus:
         self.status: str = "starting"
         self.paused: bool = False
         self.run_requested: bool = False
+        self.login_required: bool = False
         self.next_run_at: Optional[datetime] = None
         self.last_tips: List[Dict] = []
 
@@ -60,7 +61,23 @@ class HealthStatus:
     def mark_resumed(self) -> None:
         """Resume the bot after being paused."""
         self.paused = False
-        self.status = "sleeping"
+        self.status = "login_required" if self.login_required else "sleeping"
+        self.heartbeat()
+
+    def mark_login_required(self, reason: str) -> bool:
+        """Return whether this is a new request, for one notification per expiry."""
+        first_request = not self.login_required
+        self.login_required = True
+        self.status = "login_required"
+        self.last_error = reason
+        self.next_run_at = None
+        self.heartbeat()
+        return first_request
+
+    def clear_login_required(self) -> None:
+        self.login_required = False
+        self.last_error = None
+        self.status = "paused" if self.paused else "ready"
         self.heartbeat()
 
     def request_run(self) -> None:
@@ -114,6 +131,7 @@ class HealthStatus:
             "status": self.status,
             "paused": self.paused,
             "run_requested": self.run_requested,
+            "login_required": self.login_required,
             "next_run_at": self.next_run_at.isoformat() if self.next_run_at else None,
             "last_tips": self.last_tips,
             "healthy": is_healthy,

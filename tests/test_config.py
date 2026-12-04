@@ -32,3 +32,13 @@ def test_validate_required_config():
     Config.PASSWORD = "secret"
     Config.NAME_OF_COMPETITION = "league"
     assert Config.validate_required_config() is True
+
+
+def test_interactive_login_only_requires_competition(monkeypatch):
+    monkeypatch.setattr(Config, "BROWSER_URL", "http://browser:4444")
+    monkeypatch.setattr(Config, "EMAIL", None)
+    monkeypatch.setattr(Config, "PASSWORD", None)
+    monkeypatch.setattr(Config, "NAME_OF_COMPETITION", "league")
+    assert Config.validate_required_config() is True
+    monkeypatch.setattr(Config, "NAME_OF_COMPETITION", "")
+    assert Config.validate_required_config() is False

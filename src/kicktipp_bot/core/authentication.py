@@ -21,14 +21,27 @@ class AuthenticationError(Exception):
     pass
 
 
+class LoginRequiredError(AuthenticationError):
+    """The user must authenticate in the persistent interactive browser."""
+
+
 class Authenticator:
     """Handles user authentication for Kicktipp."""
+
+    LOGOUT_XPATH = (
+        "//a[contains(@href,'logout') or contains(@href,'abmelden') "
+        "or contains(normalize-space(.),'Logout') or contains(normalize-space(.),'Abmelden')]"
+    )
 
     def __init__(self, driver: WebDriver):
         self.driver = driver
 
     def login(self) -> None:
         """Perform login to Kicktipp."""
+        if Config.BROWSER_URL:
+            self._restore_session()
+            return
+
         if not Config.EMAIL or not Config.PASSWORD:
             raise AuthenticationError("Email and password must be configured")
 
@@ -62,6 +75,35 @@ class Authenticator:
             raise AuthenticationError(f"WebDriver error during login: {e}")
         except Exception as e:
             raise AuthenticationError(f"Unexpected error during login: {e}")
+
+    def _is_authenticated(self) -> bool:
+        return bool(self.driver.find_elements(
+            By.XPATH, self.LOGOUT_XPATH,
+        ))
+
+    def confirm_login(self) -> None:
+        """Verify the server-side session, not merely the disappearance of a form."""
+        try:
+            self.driver.get(Config.PROFILE_URL)
+            if not SeleniumUtils.wait_for_page_load(self.driver):
+                raise AuthenticationError("Profilseite konnte nicht geladen werden")
+            if not self._is_authenticated():
+                raise LoginRequiredError(
+                    "Bitte im Browser bei Kicktipp anmelden und die Sicherheitsprüfung "
+                    "bestätigen. Danach in der Config UI auf 'Anmeldung bestätigen' klicken."
+                )
+            logger.info("Existing Kicktipp session verified")
+        except WebDriverException as e:
+            raise AuthenticationError(f"Could not verify saved login: {e}") from e
+
+    def _restore_session(self) -> None:
+        try:
+            self.confirm_login()
+        except LoginRequiredError:
+            self.driver.get(Config.LOGIN_URL)
+            if not SeleniumUtils.wait_for_page_load(self.driver):
+                raise AuthenticationError("Login page failed to load")
+            raise
 
     def _enter_credentials(self) -> None:
         """Enter email and password in the login form."""
@@ -133,15 +175,12 @@ class Authenticator:
 
         try:
             current_url = self.driver.current_url
-            if current_url == Config.BASE_URL:
-                logger.info("Login verification successful")
-                return
 
             # Check for a logout link (indicates logged-in state)
             logout_link = SeleniumUtils.safe_find_element(
                 self.driver,
                 By.XPATH,
-                "//a[contains(@href,'logout') or contains(text(),'Logout') or contains(text(),'Abmelden')]",
+                self.LOGOUT_XPATH,
                 timeout=3
             )
             if logout_link:

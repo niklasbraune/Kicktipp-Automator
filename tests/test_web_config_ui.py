@@ -1,9 +1,13 @@
 import json
+from contextlib import contextmanager
+from unittest.mock import Mock
 
 import requests
 
 from kicktipp_bot import web_config_ui
-from kicktipp_bot.core.authentication import AuthenticationError
+from kicktipp_bot.core.authentication import AuthenticationError, LoginRequiredError
+from kicktipp_bot.health import HealthStatus
+from kicktipp_bot.webdriver.webdriver_manager import BrowserBusyError
 
 
 def test_save_updates_config(tmp_path, monkeypatch):
@@ -111,3 +115,54 @@ def test_test_pushover_handles_request_error(monkeypatch):
     response = client.post("/test-pushover", json={"message": "hello"})
 
     assert response.status_code == 502
+
+
+def test_manual_login_confirmation_and_expiry(monkeypatch):
+    monkeypatch.setattr(web_config_ui.Config, "BROWSER_URL", "http://browser:4444")
+    health = HealthStatus()
+    monkeypatch.setattr(web_config_ui, "health_status", health)
+    notification = Mock()
+    monkeypatch.setattr(web_config_ui.NotificationManager, "send_login_required_notification", notification)
+    confirm = Mock(side_effect=LoginRequiredError("Please log in"))
+    monkeypatch.setattr(web_config_ui.Authenticator, "confirm_login", confirm)
+    driver = Mock()
+
+    @contextmanager
+    def session(**kwargs):
+        yield driver
+
+    monkeypatch.setattr(web_config_ui.WebDriverManager, "browser_session", session)
+    client = web_config_ui.app.test_client()
+    for _ in range(2):
+        response = client.post("/api/browser/confirm")
+        assert response.status_code == 409
+        assert response.get_json()["status"] == "login_required"
+    notification.assert_called_once()
+    assert health.run_requested is False
+
+    confirm.side_effect = None
+    response = client.post("/api/browser/confirm")
+    assert response.status_code == 200
+    assert health.login_required is False
+    assert health.run_requested is True
+    driver.quit.assert_not_called()
+
+
+def test_login_confirmation_reports_busy_browser(monkeypatch):
+    monkeypatch.setattr(web_config_ui.Config, "BROWSER_URL", "http://browser:4444")
+
+    @contextmanager
+    def session(**kwargs):
+        raise BrowserBusyError("busy")
+        yield
+
+    monkeypatch.setattr(web_config_ui.WebDriverManager, "browser_session", session)
+    response = web_config_ui.app.test_client().post("/api/browser/confirm")
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "busy"
+
+
+def test_browser_controls_reject_cross_origin_requests():
+    client = web_config_ui.app.test_client()
+    response = client.post("/api/browser/confirm", headers={"Origin": "https://untrusted.example"})
+    assert response.status_code == 403

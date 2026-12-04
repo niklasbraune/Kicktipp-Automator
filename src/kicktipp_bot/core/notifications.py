@@ -20,6 +20,27 @@ class NotificationManager:
             Config.PUSHOVER_API_TOKEN
         ])
 
+    def send_login_required_notification(self, message: str) -> None:
+        """Notify once when unattended tipping needs a manual login."""
+        if Config.DRY_RUN or not (Config.PUSHOVER_USER_KEY and Config.PUSHOVER_API_TOKEN):
+            return
+        payload = {
+            "token": Config.PUSHOVER_API_TOKEN,
+            "user": Config.PUSHOVER_USER_KEY,
+            "title": "Kicktipp Bot: Anmeldung erforderlich",
+            "message": message,
+        }
+        if Config.PUSHOVER_DEVICE:
+            payload["device"] = Config.PUSHOVER_DEVICE
+        try:
+            response = requests.post(
+                "https://api.pushover.net/1/messages.json", data=payload, timeout=10
+            )
+            response.raise_for_status()
+            logger.info("Manual login notification sent")
+        except requests.RequestException as e:
+            logger.error("Could not send manual login notification: %s", e)
+
     def send_all_notifications(
         self,
         game_time: datetime,

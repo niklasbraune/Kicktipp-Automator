@@ -1,13 +1,47 @@
-version: '3.7'
-
 services:
   kicktipp-bot:
     image: ghcr.io/niklasbraune/kicktipp-bot:latest
     container_name: kicktipp-bot
     command: ["python", "run.py", "--headless", "--config-ui"]
     restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      KICKTIPP_BROWSER_URL: http://browser:4444
+    depends_on:
+      browser:
+        condition: service_healthy
     shm_size: "2gb"
     ports:
       - "8000:8000"
     volumes:
       - ./config.json:/app/config.json
+
+  browser:
+    image: selenium/standalone-chromium:4.54.0-20261124
+    restart: unless-stopped
+    shm_size: "2gb"
+    environment:
+      SE_VNC_PASSWORD: ${BROWSER_VNC_PASSWORD:?Set BROWSER_VNC_PASSWORD to an 8-character password}
+      SE_VNC_NO_PASSWORD: "false"
+      SE_NODE_MAX_SESSIONS: "1"
+      SE_NODE_SESSION_TIMEOUT: "120"
+      SE_SESSION_REQUEST_TIMEOUT: "180"
+      SE_ENABLE_BROWSER_LEFTOVERS_CLEANUP: "false"
+    ports:
+      - "${BROWSER_BIND_ADDRESS:-127.0.0.1}:7900:7900"
+    volumes:
+      - browser-profile:/home/seluser
+    healthcheck:
+      # An occupied browser slot is expected for the persistent session.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://localhost:4444/status |
+          jq -e '.value.nodes | any(.availability == "UP")' >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  browser-profile:

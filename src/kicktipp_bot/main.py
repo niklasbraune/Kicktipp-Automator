@@ -8,16 +8,17 @@ calculates optimal tips, and submits them while sending notifications.
 import logging
 import sys
 import threading
+import signal
 from datetime import datetime
 from time import sleep
 import os
 
 from .config import Config
 from .webdriver.webdriver_manager import WebDriverManager
-from .core.authentication import Authenticator, AuthenticationError
+from .core.authentication import Authenticator, AuthenticationError, LoginRequiredError
 from .core.game_tipper import GameTipper, GameTippingError
 from .core.notifications import NotificationManager
-from .health import health_status
+from .health import health_status, health_monitor
 
 
 def setup_logging(debug_mode: bool = False) -> None:
@@ -59,27 +60,25 @@ class KicktippBot:
             # Update health status
             health_status.heartbeat()
 
-            # Initialize WebDriver
-            self.driver = WebDriverManager.create_driver()
-            logger.info("WebDriver initialized successfully")
-
-            # Initialize authenticator
-            self.authenticator = Authenticator(self.driver)
-
-            # Login
-            self.authenticator.login()
-
-            # Initialize game tipper
-            self.game_tipper = GameTipper(
-                self.driver, self.notification_manager)
-
-            # Process all games
-            self.game_tipper.tip_all_games()
+            with WebDriverManager.browser_session() as self.driver:
+                logger.info("WebDriver initialized successfully")
+                self.authenticator = Authenticator(self.driver)
+                self.authenticator.login()
+                if health_status.login_required:
+                    health_status.clear_login_required()
+                self.game_tipper = GameTipper(
+                    self.driver, self.notification_manager)
+                self.game_tipper.tip_all_games()
 
             # Record successful run
             health_status.record_successful_run()
             logger.info("Tipping process completed successfully")
 
+        except LoginRequiredError as e:
+            if health_status.mark_login_required(str(e)):
+                self.notification_manager.send_login_required_notification(str(e))
+            logger.warning("Manual login required: %s", e)
+            raise
         except AuthenticationError as e:
             health_status.record_failed_run(f"Authentication failed: {e}")
             logger.error(f"Authentication failed: {e}")
@@ -92,18 +91,6 @@ class KicktippBot:
             health_status.record_failed_run(f"Unexpected error: {e}")
             logger.error(f"Unexpected error during tipping process: {e}")
             raise
-        finally:
-            self._cleanup()
-
-    def _cleanup(self) -> None:
-        """Clean up resources."""
-        if self.driver:
-            try:
-                self.driver.quit()
-                logger.info("WebDriver closed successfully")
-            except Exception as e:
-                logger.warning(f"Error closing WebDriver: {e}")
-
 
 def run_bot() -> None:
     """Run a single bot execution cycle."""
@@ -113,10 +100,21 @@ def run_bot() -> None:
 
 def main() -> None:
     """Main entry point for the Kicktipp bot."""
+    def stop_on_signal(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop_on_signal)
     Config.reload_from_env()
+    health_monitor.start_health_server()
     if '--config-ui-only' in sys.argv:
         from .web_config_ui import run_config_ui
-        run_config_ui()
+        try:
+            run_config_ui()
+        except KeyboardInterrupt:
+            logger.info("Config UI stopped")
+        finally:
+            WebDriverManager.shutdown()
+            health_monitor.stop_health_server()
         return
     if '--config-ui' in sys.argv:
         from .web_config_ui import run_config_ui
@@ -164,6 +162,11 @@ def main() -> None:
     try:
         while True:
             try:
+                if health_status.login_required and not health_status.run_requested:
+                    health_status.heartbeat()
+                    sleep(10)
+                    continue
+
                 # Respect pause state; allow "run now" to break out of pause
                 if health_status.paused:
                     health_status.heartbeat()
@@ -175,13 +178,14 @@ def main() -> None:
                         continue
 
                 logger.info("Starting tipping cycle")
+                health_status.clear_run_request()
 
                 # Reload configuration to apply changes without restart
                 Config.reload_from_env()
                 last_config_mtime = _get_config_mtime()
 
                 if not Config.validate_required_config():
-                    message = (
+                    message = "Fehlender Pflichtwert: KICKTIPP_NAME_OF_COMPETITION" if Config.BROWSER_URL else (
                         "Fehlende Pflichtwerte: KICKTIPP_EMAIL, KICKTIPP_PASSWORD "
                         "und KICKTIPP_NAME_OF_COMPETITION"
                     )
@@ -211,6 +215,9 @@ def main() -> None:
                 logger.info("Tipping cycle completed successfully")
 
 
+            except LoginRequiredError as e:
+                logger.warning("Bot wartet auf die manuelle Anmeldung: %s", e)
+                continue
             except KeyboardInterrupt:
                 logger.info("Bot stopped by user")
                 break
@@ -247,6 +254,8 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("Bot stopped by user")
     finally:
+        WebDriverManager.shutdown()
+        health_monitor.stop_health_server()
         logger.info("Bot shutdown complete")
 
 

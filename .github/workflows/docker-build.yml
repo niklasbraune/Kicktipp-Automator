@@ -26,8 +26,43 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v -m "not e2e"
 
-  build-and-push:
+  browser-test:
     needs: test
+    runs-on: ubuntu-latest
+    services:
+      browser:
+        image: selenium/standalone-chromium:4.54.0-20261124
+        env:
+          SE_VNC_PASSWORD: testonly
+          SE_VNC_NO_PASSWORD: "false"
+          SE_NODE_SESSION_TIMEOUT: "45"
+          SE_ENABLE_BROWSER_LEFTOVERS_CLEANUP: "false"
+        ports:
+          - 4444:4444
+          - 7900:7900
+        options: >-
+          --shm-size=2g
+          --add-host=host.docker.internal:host-gateway
+          --health-cmd="curl -fsS http://localhost:4444/status"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Test interactive login, persistence and noVNC protection
+        env:
+          KICKTIPP_TEST_BROWSER_URL: http://localhost:4444
+          KICKTIPP_TEST_NOVNC_URL: http://localhost:7900
+          KICKTIPP_TEST_BROWSER_CONTAINER: ${{ job.services.browser.id }}
+        run: pytest tests/test_e2e_container.py -v -k "interactive_browser or novnc"
+
+  build-and-push:
+    needs: [test, browser-test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

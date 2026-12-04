@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Bug Fixes
+
+- Reuse a persistent, visible browser session in Docker instead of logging in
+  on every cycle; support manual login and security checks through protected noVNC.
+- Pause automatic runs and notify once when authentication expires; resume only
+  after verifying the saved login.
+- Start the internal health server so login-waiting status remains accessible.
+
 ## [3.2.2] - 2025-12-08
 
 ### 🚀 Features

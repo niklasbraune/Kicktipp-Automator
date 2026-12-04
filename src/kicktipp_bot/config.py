@@ -13,6 +13,10 @@ class Config:
     # Base URLs
     BASE_URL = "https://www.kicktipp.de/"
     LOGIN_URL = "https://www.kicktipp.de/info/profil/login/"
+    PROFILE_URL = "https://www.kicktipp.de/info/profil/"
+
+    # Infrastructure settings are fixed for the lifetime of the process.
+    BROWSER_URL: Optional[str] = os.getenv("KICKTIPP_BROWSER_URL")
 
     # Required environment variables
     EMAIL: Optional[str] = os.getenv("KICKTIPP_EMAIL")
@@ -49,7 +53,9 @@ class Config:
     @classmethod
     def validate_required_config(cls) -> bool:
         """Validate that all required configuration is present."""
-        required_vars = [cls.EMAIL, cls.PASSWORD, cls.NAME_OF_COMPETITION]
+        required_vars = [cls.NAME_OF_COMPETITION]
+        if not cls.BROWSER_URL:
+            required_vars.extend([cls.EMAIL, cls.PASSWORD])
         return all(var is not None and str(var).strip() != "" for var in required_vars)
 
     @classmethod

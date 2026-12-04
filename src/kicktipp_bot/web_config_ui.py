@@ -3,19 +3,21 @@
 import os
 from datetime import datetime
 from typing import Dict, List
+from urllib.parse import urlsplit
 
 import requests
 from flask import Flask, request, redirect, url_for, jsonify
 
 from .models.game import Game
-from .core.authentication import Authenticator, AuthenticationError
-from .webdriver.webdriver_manager import WebDriverManager
+from .core.authentication import Authenticator, AuthenticationError, LoginRequiredError
+from .core.notifications import NotificationManager
+from .webdriver.webdriver_manager import WebDriverManager, BrowserBusyError
 from .config import Config
 from .health import health_status
 
 app = Flask(__name__)
 
-UI_VERSION = "1.3.0"
+UI_VERSION = "1.4.0"
 
 CONFIG_FILE_PATH = os.getenv("CONFIG_FILE_PATH", "config.json")
 CONFIG_UI_PORT = int(os.getenv("CONFIG_UI_PORT", "8000"))
@@ -40,6 +42,21 @@ DEFAULT_ENV_KEYS: List[str] = [
 ]
 
 REQUIRED_KEYS = {"KICKTIPP_EMAIL", "KICKTIPP_PASSWORD", "KICKTIPP_NAME_OF_COMPETITION"}
+
+
+def _required_keys() -> set[str]:
+    return {"KICKTIPP_NAME_OF_COMPETITION"} if Config.BROWSER_URL else REQUIRED_KEYS
+
+
+@app.before_request
+def protect_browser_controls():
+    if request.method == "POST" and request.path in {"/test-login", "/api/browser/confirm"}:
+        origin = request.headers.get("Origin")
+        if (
+            request.headers.get("Sec-Fetch-Site") == "cross-site"
+            or (origin and urlsplit(origin).netloc != request.host)
+        ):
+            return jsonify({"error": "Browser-Steuerung nur von derselben Adresse erlaubt"}), 403
 
 TIP_SCHEMA_OPTIONS = ["balanced", "conservative", "drawish", "aggressive", "optimized", "worldcup2026"]
 TIP_SCHEMA_LABELS = {
@@ -217,7 +234,7 @@ def _render_control(key: str, values: Dict[str, str], missing_required: set) -> 
 
 def _render_field(key: str, values: Dict[str, str], missing_required: set) -> str:
     label, description = FIELD_META.get(key, (key, ""))
-    req_marker = ' <span class="req">*</span>' if key in REQUIRED_KEYS else ""
+    req_marker = ' <span class="req">*</span>' if key in _required_keys() else ""
     control = _render_control(key, values, missing_required)
     return (
         f'<div class="field"><label>{label}{req_marker}</label>'
@@ -238,12 +255,24 @@ def _render_section(
 
     extra = ""
     if section_id == "zugangsdaten":
+        login_label = "Login öffnen / prüfen" if Config.BROWSER_URL else "Login testen"
+        browser_controls = (
+            '<button class="btn btn-outline" type="button" id="browser-open-btn">Browser öffnen</button>'
+            '<button class="btn btn-outline" type="button" id="login-confirm-btn">Anmeldung bestätigen</button>'
+        ) if Config.BROWSER_URL else ""
         extra = (
             '<div class="actions">'
-            '<button class="btn btn-outline" type="button" id="login-test-btn">Login testen</button>'
+            f'<button class="btn btn-outline" type="button" id="login-test-btn">{login_label}</button>'
+            f'{browser_controls}'
             '</div>'
             '<div id="login-test-result" class="alert" style="display:none;margin-top:10px;"></div>'
         )
+        if Config.BROWSER_URL:
+            extra += (
+                '<p class="notice">Im Browser direkt bei Kicktipp anmelden, dann hier die Anmeldung '
+                'bestätigen. E-Mail und Passwort müssen nicht im Bot gespeichert werden. '
+                'Browser-Zugang über Port 7900 nur im LAN/VPN oder per SSH-Tunnel verwenden.</p>'
+            )
 
     collapsed_class = "" if default_open else " collapsed"
     body_style = "" if default_open else ' style="display:none"'
@@ -570,8 +599,16 @@ SCRIPT = """
             var data = await res.json();
             var status = String(data.status || '').toLowerCase();
             var paused = data.paused === true;
+            var loginRequired = data.login_required === true;
+            var loginAlert = document.getElementById('manual-login-alert');
+            if (loginAlert) {
+                loginAlert.style.display = loginRequired ? 'block' : 'none';
+                loginAlert.textContent = data.last_error || '';
+            }
 
-            if (paused || status === 'paused') {
+            if (loginRequired) {
+                setStatus('Anmeldung erforderlich', 'status-warn');
+            } else if (paused || status === 'paused') {
                 setStatus('Pausiert', 'status-paused');
             } else if (['healthy', 'ready', 'sleeping'].includes(status)) {
                 setStatus('Läuft', 'status-success');
@@ -683,19 +720,54 @@ SCRIPT = """
     /* ── Login-Test ─────────────────────────────────────── */
     var loginBtn = document.getElementById('login-test-btn');
     var loginResult = document.getElementById('login-test-result');
+    var browserBtn = document.getElementById('browser-open-btn');
+    var confirmBtn = document.getElementById('login-confirm-btn');
+    if (browserBtn) {
+        browserBtn.addEventListener('click', function() {
+            var url = new URL(window.location.href);
+            url.port = '7900';
+            url.pathname = '/';
+            url.search = '?autoconnect=1&resize=scale';
+            url.hash = '';
+            window.open(url.href, '_blank', 'noopener,noreferrer');
+        });
+    }
+    if (confirmBtn) {
+        confirmBtn.addEventListener('click', async function() {
+            confirmBtn.disabled = true;
+            loginResult.style.display = 'block';
+            try {
+                var res = await fetch('/api/browser/confirm', { method: 'POST' });
+                var data = await res.json();
+                loginResult.className = res.ok ? 'alert alert-success' : 'alert alert-warn';
+                loginResult.textContent = data.error || data.message;
+                await refreshStatus();
+            } catch (err) {
+                loginResult.className = 'alert alert-danger';
+                loginResult.textContent = 'Fehler: ' + err;
+            } finally {
+                confirmBtn.disabled = false;
+            }
+        });
+    }
     if (loginBtn) {
         loginBtn.addEventListener('click', async function() {
+            loginBtn.disabled = true;
             loginResult.style.display = 'block';
             loginResult.className = 'alert alert-warn';
             loginResult.textContent = 'Login wird getestet… (kann einige Sekunden dauern)';
             try {
                 var res = await fetch('/test-login', { method: 'POST' });
                 var data = await res.json();
-                loginResult.className = (!res.ok || data.error) ? 'alert alert-danger' : 'alert alert-success';
+                loginResult.className = res.status === 409 ? 'alert alert-warn' :
+                    ((!res.ok || data.error) ? 'alert alert-danger' : 'alert alert-success');
                 loginResult.textContent = data.error || data.message || 'OK';
+                await refreshStatus();
             } catch (err) {
                 loginResult.className = 'alert alert-danger';
                 loginResult.textContent = 'Fehler: ' + err;
+            } finally {
+                loginBtn.disabled = false;
             }
         });
     }
@@ -774,7 +846,7 @@ def index():
     saved_message = request.args.get("saved")
     exported_message = request.args.get("exported")
 
-    missing_required = {k for k in REQUIRED_KEYS if not str(values.get(k, "")).strip()}
+    missing_required = {k for k in _required_keys() if not str(values.get(k, "")).strip()}
 
     error_block = ""
     if error_message:
@@ -825,6 +897,7 @@ def index():
             {saved_block}
             {exported_block}
             {dry_run_block}
+            <div id="manual-login-alert" class="alert alert-warn" style="display:none"></div>
 
             <section id="tips-card" class="card" style="display:none">
                 <div class="card-header collapsible">
@@ -1008,21 +1081,54 @@ def test_login():
         Config.reload_from_env()
         if not Config.validate_required_config():
             return jsonify({
-                "error": "Fehlende Pflichtwerte: KICKTIPP_EMAIL, KICKTIPP_PASSWORD, KICKTIPP_NAME_OF_COMPETITION"
+                "error": "Fehlender Pflichtwert: KICKTIPP_NAME_OF_COMPETITION" if Config.BROWSER_URL else
+                    "Fehlende Pflichtwerte: KICKTIPP_EMAIL, KICKTIPP_PASSWORD, KICKTIPP_NAME_OF_COMPETITION"
             }), 400
 
-        driver = WebDriverManager.create_driver(headless_override=True)
-        try:
+        with WebDriverManager.browser_session(blocking=False, headless_override=True) as driver:
             authenticator = Authenticator(driver)
             authenticator.login()
+            if health_status.login_required:
+                health_status.clear_login_required()
+                health_status.request_run()
             return jsonify({"message": "Login erfolgreich"})
-        finally:
-            driver.quit()
 
+    except BrowserBusyError as e:
+        return jsonify({"error": str(e)}), 409
+    except LoginRequiredError as e:
+        if health_status.mark_login_required(str(e)):
+            NotificationManager().send_login_required_notification(str(e))
+        return jsonify({"error": str(e), "status": "login_required"}), 409
     except AuthenticationError as e:
         app.logger.error("Login test failed: %s", e)
         return jsonify({"error": f"Login fehlgeschlagen: {e}"}), 401
     except Exception as e:
+        app.logger.exception("Login test failed unexpectedly")
+        return jsonify({"error": f"Unerwarteter Fehler: {e}"}), 500
+
+
+@app.post("/api/browser/confirm")
+def confirm_browser_login():
+    if not Config.BROWSER_URL:
+        return jsonify({"error": "Kein interaktiver Browser konfiguriert"}), 400
+    try:
+        with WebDriverManager.browser_session(blocking=False) as driver:
+            Authenticator(driver).confirm_login()
+            health_status.clear_login_required()
+            health_status.mark_resumed()
+            health_status.request_run()
+        return jsonify({"message": "Anmeldung bestätigt. Der Bot wird fortgesetzt."})
+    except BrowserBusyError as e:
+        return jsonify({"error": str(e)}), 409
+    except LoginRequiredError as e:
+        if health_status.mark_login_required(str(e)):
+            NotificationManager().send_login_required_notification(str(e))
+        return jsonify({"error": str(e), "status": "login_required"}), 409
+    except AuthenticationError as e:
+        app.logger.error("Login confirmation failed: %s", e)
+        return jsonify({"error": str(e)}), 401
+    except Exception as e:
+        app.logger.exception("Login confirmation failed unexpectedly")
         return jsonify({"error": f"Unerwarteter Fehler: {e}"}), 500
 
 
